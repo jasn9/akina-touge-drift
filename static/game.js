@@ -1,4 +1,5 @@
 import * as THREE from '/static/vendor/three.module.min.js';
+import { createInitialDCar } from '/static/cars.js';
 
 // ============================================================================
 // Initial D Touge Drift — Three.js 3D Racing & Drift Game
@@ -174,9 +175,13 @@ class TougeTrack {
     this.rivals = data.rivals || [];
     this.n = this.points.length;
 
-    // Precompute bounds for minimap
+    // Precompute bounds for minimap & segment lengths for speed profiles
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of this.points) {
+    this.segLengths = new Float32Array(this.n);
+    for (let i = 0; i < this.n; i++) {
+      const p = this.points[i];
+      const next = this.points[(i + 1) % this.n];
+      this.segLengths[i] = Math.hypot(next.x - p.x, next.z - p.z) || 1;
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.z < minZ) minZ = p.z;
@@ -193,6 +198,39 @@ class TougeTrack {
   // Right vector in Three.js Y-up (Forward x Up = Right)
   getRight(p) {
     return { x: -p.tz, z: p.tx };
+  }
+
+  // Compute curvature-limited + backward-braking target speed profile around the closed loop
+  buildSpeedProfile(maxV, aLat, aBrake, maxOmega) {
+    const n = this.n;
+    const profile = new Float32Array(n);
+
+    // 1. 3-point smoothed curvature cornering limit
+    for (let i = 0; i < n; i++) {
+      const cPrev = Math.abs(this.points[(i - 1 + n) % n].curvature);
+      const cCurr = Math.abs(this.points[i].curvature);
+      const cNext = Math.abs(this.points[(i + 1) % n].curvature);
+      const c = (cPrev + cCurr + cNext) / 3;
+      if (c > 1e-4) {
+        profile[i] = Math.min(maxV, Math.sqrt(aLat / c), maxOmega / c);
+      } else {
+        profile[i] = maxV;
+      }
+    }
+
+    // 2. Two backward braking passes around the closed loop so cars brake smoothly before hairpins
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const nextIdx = (i + 1) % n;
+        const vNext = profile[nextIdx];
+        const vMaxPrev = Math.sqrt(vNext * vNext + 2 * aBrake * this.segLengths[i]);
+        if (profile[i] > vMaxPrev) {
+          profile[i] = vMaxPrev;
+        }
+      }
+    }
+
+    return profile;
   }
 
   // Find closest track point near hintIdx (or full scan if hintIdx < 0)
@@ -345,12 +383,17 @@ function buildEnvironment(scene, track) {
   scene.fog = new THREE.FogExp2(0x090e1c, 0.0026);
 
   // Lights
-  const hemi = new THREE.HemisphereLight(0x6d8fd6, 0x18211c, 0.85);
+  const hemi = new THREE.HemisphereLight(0x6d8fd6, 0x18211c, 1.05);
   scene.add(hemi);
 
   const moonLight = new THREE.DirectionalLight(0xcfe0ff, 1.15);
   moonLight.position.set(160, 220, -120);
   scene.add(moonLight);
+
+  // Secondary warm mountain sodium rim light so dark bodies (like R32 Black Pearl) catch crisp highlights
+  const sodiumRimLight = new THREE.DirectionalLight(0xffd296, 0.55);
+  sodiumRimLight.position.set(-140, 110, 180);
+  scene.add(sodiumRimLight);
 
   // Moon & Stars
   const moonMesh = new THREE.Mesh(
@@ -642,125 +685,6 @@ function buildEnvironment(scene, track) {
   scene.add(gantry);
 }
 
-// ---- Stylized 3D JDM Car Mesh Builder ----
-function createCarMesh({ bodyColor, accentColor, isAE86 = false, hasSpoiler = true }) {
-  const root = new THREE.Group();
-  const tiltGroup = new THREE.Group(); // Separate group for body roll & pitch
-  root.add(tiltGroup);
-
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: bodyColor,
-    roughness: 0.3,
-    metalness: 0.25,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    roughness: 0.45,
-    metalness: 0.2,
-  });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x10192b,
-    roughness: 0.1,
-    metalness: 0.85,
-  });
-
-  // Lower chassis (black panda skirt on AE86!)
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.42, 4.32), accentMat);
-  lower.position.set(0, 0.46, 0);
-  tiltGroup.add(lower);
-
-  // Upper body
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.44, 4.2), bodyMat);
-  upper.position.set(0, 0.86, 0);
-  tiltGroup.add(upper);
-
-  // Iconic AE86 panda side stripe & black hood option
-  if (isAE86) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.1, 4.22), accentMat);
-    stripe.position.set(0, 0.69, 0);
-    tiltGroup.add(stripe);
-  }
-
-  // Cabin & windows
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.56, 2.05), bodyMat);
-  cabin.position.set(0, 1.32, -0.22);
-  tiltGroup.add(cabin);
-
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.44, 2.12), glassMat);
-  windshield.position.set(0, 1.3, -0.22);
-  tiltGroup.add(windshield);
-
-  // Rear Spoiler
-  if (hasSpoiler) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.09, 0.34), accentMat);
-    wing.position.set(0, 1.34, -1.94);
-    const strutL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.18), accentMat);
-    strutL.position.set(-0.68, 1.18, -1.94);
-    const strutR = strutL.clone();
-    strutR.position.x = 0.68;
-    tiltGroup.add(wing, strutL, strutR);
-  }
-
-  // Headlights (front is +Z)
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff7d6 });
-  const headL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.1), headMat);
-  headL.position.set(0.62, 0.86, 2.12);
-  const headR = headL.clone();
-  headR.position.x = -0.62;
-  tiltGroup.add(headL, headR);
-
-  // Soft additive headlight beams projected onto the asphalt ahead
-  const beamGeo = new THREE.ConeGeometry(2.6, 13, 12, 1, true);
-  beamGeo.rotateX(-Math.PI / 2);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff2c2,
-    transparent: true,
-    opacity: isAE86 ? 0.13 : 0.08,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const beam = new THREE.Mesh(beamGeo, beamMat);
-  beam.position.set(0, 0.55, 8.6);
-  tiltGroup.add(beam);
-
-  // Taillights (brighten strongly when braking!)
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa01420 });
-  const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.18, 0.1), tailMat);
-  tailL.position.set(0.58, 0.86, -2.12);
-  const tailR = tailL.clone();
-  tailR.position.x = -0.58;
-  tiltGroup.add(tailL, tailR);
-
-  // Wheels (front wheels pivot when steering)
-  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.9 });
-  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.3, 8);
-  rimGeo.rotateZ(Math.PI / 2);
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd0d8e4, metalness: 0.7, roughness: 0.3 });
-
-  const frontPivots = [];
-  const wheelCoords = [
-    [0.95, 0.36, 1.32, true],
-    [-0.95, 0.36, 1.32, true],
-    [0.95, 0.36, -1.32, false],
-    [-0.95, 0.36, -1.32, false],
-  ];
-
-  for (const [wx, wy, wz, isFront] of wheelCoords) {
-    const pivot = new THREE.Group();
-    pivot.position.set(wx, wy, wz);
-    const tire = new THREE.Mesh(wheelGeo, tireMat);
-    const rim = new THREE.Mesh(rimGeo, rimMat);
-    pivot.add(tire, rim);
-    root.add(pivot);
-    if (isFront) frontPivots.push(pivot);
-  }
-
-  return { root, tiltGroup, tailMat, frontPivots };
-}
-
 // ---- Drift Smoke & Skid Mark Particle Pool ----
 class DriftEffects {
   constructor(scene) {
@@ -843,22 +767,34 @@ class DriftEffects {
 
 // ---- Car Physics & AI Controller ----
 class Racer {
-  constructor({ id, name, color, accent, isPlayer, startIndex, laneOffset, skill = 1.0 }, scene, track) {
+  constructor(
+    { id, name, color, isPlayer, startIndex, laneOffset, skill = 1.0, driftStyle = 0.6 },
+    scene,
+    track
+  ) {
     this.id = id;
     this.name = name;
     this.color = color;
     this.isPlayer = isPlayer;
     this.laneOffset = laneOffset;
     this.skill = skill;
+    this.driftStyle = driftStyle;
     this.track = track;
 
-    this.visual = createCarMesh({
-      bodyColor: color,
-      accentColor: accent,
-      isAE86: isPlayer,
-      hasSpoiler: !isPlayer,
-    });
+    this.visual = createInitialDCar(id, { isPlayer });
     scene.add(this.visual.root);
+
+    // Precompute curvature-limited + backward-braking speed profile for AI rivals
+    if (!isPlayer) {
+      this.speedProfile = track.buildSpeedProfile(
+        58 * skill,
+        52 * skill,
+        38,
+        1.78 * skill
+      );
+    } else {
+      this.speedProfile = null;
+    }
 
     this.reset(startIndex, laneOffset);
   }
@@ -885,6 +821,7 @@ class Racer {
     this.totalDriftScore = 0;
     this.driftBoostTimer = 0;
     this.smokeTimer = 0;
+    this.stuckTimer = 0;
 
     // Lap progress tracking
     this.trackIndex = startIndex;
@@ -896,45 +833,149 @@ class Racer {
 
     // Last controls (for HUD bars & brake lights)
     this.ctrl = { throttle: 0, brake: 0, steer: 0, drift: false };
-    this.syncMesh(0);
+    this.syncMesh(0, 0, 0);
   }
 
-  // Compute AI inputs using look-ahead spline point & upcoming hairpin curvature
-  computeAIControls(playerProgress) {
-    const lookAhead = 10;
+  // Compute AI inputs using precomputed speed profile, dynamic look-ahead, apex racing line,
+  // overtaking avoidance, proactive wall-margin bias, controlled drifting, and anti-stuck recovery
+  computeAIControls(dt, playerProgress, allRacers, raceElapsed) {
+    const closest = this.track.findClosest(this.x, this.z, this.trackIndex);
+    const lat = closest.lateral;
+    const halfW = this.track.halfWidth;
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const forwardSpeed = this.vx * fx + this.vz * fz;
+
+    // Active anti-stuck timer & clean recovery
+    if (raceElapsed > 1.5 && forwardSpeed < 6.0) {
+      this.stuckTimer += dt;
+    } else {
+      this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2.5);
+    }
+
+    if (this.stuckTimer > 2.2) {
+      const rp = this.track.getPoint(this.trackIndex + 1);
+      this.x = rp.x;
+      this.y = rp.y;
+      this.z = rp.z;
+      this.heading = Math.atan2(rp.tx, rp.tz);
+      this.vx = rp.tx * 14;
+      this.vz = rp.tz * 14;
+      this.angularVel = 0;
+      this.stuckTimer = 0;
+      return { throttle: 1, brake: 0, steer: 0, drift: false };
+    }
+
+    if (this.stuckTimer > 0.45) {
+      const rp = this.track.getPoint(this.trackIndex + 3);
+      const desiredHeading = Math.atan2(rp.x - this.x, rp.z - this.z);
+      const angleDiff = wrapAngle(desiredHeading - this.heading);
+      return {
+        throttle: 1,
+        brake: 0,
+        steer: clamp(angleDiff * 2.8, -1, 1),
+        drift: false,
+      };
+    }
+
+    // Local curvature (both unsigned magnitude and signed average for apex racing line)
+    let localCurv = 0;
+    let curvSum = 0;
+    for (let k = 1; k <= 6; k++) {
+      const c = this.track.getPoint(this.trackIndex + k).curvature;
+      curvSum += c;
+      const absC = Math.abs(c);
+      if (absC > localCurv) localCurv = absC;
+    }
+    const avgCurv = curvSum / 6;
+
+    // Dynamic look-ahead: shorter in tight hairpins so cars never cut across the inside wall
+    const lookAhead = Math.round(clamp(3.0 + this.speed / 22 - localCurv * 45, 2.5, 6.0));
     const targetP = this.track.getPoint(this.trackIndex + lookAhead);
-    const r = this.track.getRight(targetP);
-    const tx = targetP.x + r.x * this.laneOffset;
-    const tz = targetP.z + r.z * this.laneOffset;
+    const targetR = this.track.getRight(targetP);
+
+    // Dynamic inside-apex racing line blended from preferred lane on straights to inside apex in turns
+    const apexOffset = clamp(avgCurv * 200, -5.8, 5.8);
+    const apexBlend = clamp(Math.abs(avgCurv) * 45, 0, 1);
+    let targetLat = this.laneOffset * (1 - apexBlend) + apexOffset * apexBlend;
+
+    // Car-to-car lateral overtaking avoidance
+    if (allRacers && allRacers.length > 1) {
+      const curP = closest.point;
+      const curR = closest.right;
+      for (const other of allRacers) {
+        if (other === this) continue;
+        const dx = other.x - this.x;
+        const dz = other.z - this.z;
+        const along = dx * curP.tx + dz * curP.tz;
+        if (along > 0.5 && along < 20.0) {
+          const dLat = dx * curR.x + dz * curR.z;
+          if (Math.abs(dLat) < 3.6) {
+            let dodgeSign = dLat >= 0 ? -1 : 1;
+            if (dodgeSign < 0 && lat < -(halfW - 4.5)) dodgeSign = 1;
+            if (dodgeSign > 0 && lat > halfW - 4.5) dodgeSign = -1;
+            const urgency = (1 - along / 20.0) * (1 - Math.abs(dLat) / 3.6);
+            targetLat += dodgeSign * urgency * 4.2;
+          }
+        }
+      }
+    }
+
+    targetLat = clamp(targetLat, -(halfW - 2.6), halfW - 2.6);
+
+    const tx = targetP.x + targetR.x * targetLat;
+    const tz = targetP.z + targetR.z * targetLat;
 
     const desiredHeading = Math.atan2(tx - this.x, tz - this.z);
     const angleDiff = wrapAngle(desiredHeading - this.heading);
-    const steer = clamp(angleDiff * 2.1, -1, 1);
+    let steer = clamp(angleDiff * 2.5, -1, 1);
 
-    // Scan upcoming curvature to brake & drift smoothly around hairpins
-    let peakCurv = 0;
-    for (let k = 2; k <= 20; k++) {
-      const c = Math.abs(this.track.getPoint(this.trackIndex + k).curvature);
-      if (c > peakCurv) peakCurv = c;
+    // Proactive wall-margin steering bias keeps AI cleanly off guardrails
+    const safeEdge = halfW - 3.6;
+    if (Math.abs(lat) > safeEdge) {
+      const wallRatio = clamp((Math.abs(lat) - safeEdge) / 2.4, 0, 1.2);
+      steer = clamp(steer + Math.sign(lat) * wallRatio * 0.65, -1, 1);
     }
 
-    // Mild rubber-banding so rivals stay fun & competitive
+    // Subtle competitive rubber-banding
     const gap = playerProgress - this.totalProgress;
-    const rubberBand = clamp(1.0 + gap * 0.0025, 0.88, 1.12);
+    const rubberBand = clamp(1.0 + gap * 0.0022, 0.91, 1.10);
 
-    const maxStraightSpeed = 52 * this.skill * rubberBand;
-    const targetSpeed = clamp(maxStraightSpeed * (1.0 - peakCurv * 14.5), 22, maxStraightSpeed);
+    // Target speed from precomputed curvature/braking profile
+    const n = this.track.n;
+    const idx0 = this.trackIndex;
+    const profV = Math.min(
+      this.speedProfile[idx0],
+      this.speedProfile[(idx0 + 1) % n],
+      this.speedProfile[(idx0 + 2) % n]
+    );
+    const targetSpeed = profV * rubberBand;
 
-    const forwardSpeed = this.vx * Math.sin(this.heading) + this.vz * Math.cos(this.heading);
-    const throttle = forwardSpeed < targetSpeed ? 1 : 0.15;
-    const brake = forwardSpeed > targetSpeed + 6 ? 0.85 : 0;
-    const drift = peakCurv > 0.022 && Math.abs(angleDiff) > 0.22 && forwardSpeed > 22;
+    let throttle = 0;
+    let brake = 0;
+    if (forwardSpeed < targetSpeed - 0.5) {
+      throttle = 1.0;
+    } else if (forwardSpeed > targetSpeed + 2.2) {
+      brake = clamp((forwardSpeed - targetSpeed - 1.2) / 8.0, 0.25, 1.0);
+    } else {
+      throttle = clamp((targetSpeed + 2.2 - forwardSpeed) / 2.7, 0.1, 1.0);
+    }
+
+    // Controlled hairpin drifting for drift-oriented rivals (Keisuke FD3S, Ryosuke FC3S)
+    const drift =
+      this.driftStyle > 0.4 &&
+      localCurv > 0.025 &&
+      Math.abs(angleDiff) > 0.18 &&
+      forwardSpeed > 24 &&
+      Math.abs(lat) < halfW - 4.2;
 
     return { throttle, brake, steer, drift };
   }
 
-  update(dt, inputCtrl, effects, raceElapsed, playerProgress) {
-    const ctrl = this.isPlayer ? inputCtrl : this.computeAIControls(playerProgress);
+  update(dt, inputCtrl, effects, raceElapsed, playerProgress, allRacers) {
+    const ctrl = this.isPlayer
+      ? inputCtrl
+      : this.computeAIControls(dt, playerProgress, allRacers, raceElapsed);
     this.ctrl = ctrl;
 
     // Forward & Right basis vectors (Three.js Y-up: Forward = (sin h, cos h), Right = (-cos h, sin h))
@@ -951,8 +992,8 @@ class Racer {
     const boostMult = this.driftBoostTimer > 0 ? 1.18 : 1.0;
     if (this.driftBoostTimer > 0) this.driftBoostTimer = Math.max(0, this.driftBoostTimer - dt);
 
-    const maxForward = (this.isPlayer ? 58 : 54) * boostMult;
-    const accel = (this.isPlayer ? 36 : 33) * boostMult;
+    const maxForward = (this.isPlayer ? 60 : 58 * this.skill) * boostMult;
+    const accel = (this.isPlayer ? 39 : 38 * this.skill) * boostMult;
     const brakeDecel = 56;
 
     if (ctrl.throttle > 0) {
@@ -975,20 +1016,24 @@ class Racer {
 
     // 2. Steering & Drift Dynamics
     const absForward = Math.abs(forwardVel);
-    const speedSteerScale = clamp(absForward / 10, 0, 1);
+    const speedSteerScale = this.isPlayer
+      ? clamp(absForward / 10, 0, 1)
+      : this.stuckTimer > 0.45
+        ? 0.85
+        : clamp(Math.max(0.35, absForward / 8), 0, 1);
     const dirSign = forwardVel >= -0.2 ? 1 : -1;
 
-    // Initiate drift with Handbrake (SPACE) OR aggressive turn-in while braking at speed
+    // Initiate drift with Handbrake (SPACE) OR (player-only) aggressive turn-in while braking at speed
     const wantsDrift =
       (ctrl.drift && absForward > 13) ||
-      (ctrl.brake > 0.3 && Math.abs(ctrl.steer) > 0.6 && absForward > 24);
+      (this.isPlayer && ctrl.brake > 0.3 && Math.abs(ctrl.steer) > 0.6 && absForward > 24);
 
     // Target yaw rate is higher during drift so the rear kicks out smoothly
-    const baseTurnRate = wantsDrift ? 2.55 : 1.95;
+    const baseTurnRate = wantsDrift ? 2.55 : this.isPlayer ? 1.95 : 2.1;
     const targetAngVel = ctrl.steer * baseTurnRate * speedSteerScale * dirSign;
 
     // Smooth yaw response (feels weighty, easy to counter-steer!)
-    const yawSmooth = wantsDrift ? 6.5 : 10.0;
+    const yawSmooth = wantsDrift ? 6.5 : 10.5;
     this.angularVel += (targetAngVel - this.angularVel) * clamp(yawSmooth * dt, 0, 1);
     this.heading = wrapAngle(this.heading + this.angularVel * dt);
 
@@ -1006,7 +1051,13 @@ class Racer {
     let newLateral = worldVx * nrx + worldVz * nrz;
 
     // Lateral grip: LOW while drifting (car slides sideways!), HIGH when gripping
-    const lateralGrip = wantsDrift ? 1.85 : 7.6;
+    const lateralGrip = this.isPlayer
+      ? wantsDrift
+        ? 1.85
+        : 7.6
+      : wantsDrift
+        ? 3.4
+        : 8.2;
     newLateral *= Math.exp(-lateralGrip * dt);
 
     // Slight drift drag so you control speed through hairpins, while throttle sustains the slide
@@ -1025,7 +1076,7 @@ class Racer {
     this.z += this.vz * dt;
     this.speed = Math.hypot(this.vx, this.vz);
 
-    // 3. Track Projection, Elevation & Guardrail Containment
+    // 3. Track Projection, Elevation & Smooth Frame-Rate-Independent Guardrail Containment
     const closest = this.track.findClosest(this.x, this.z, this.trackIndex);
     this.y = closest.y;
 
@@ -1037,14 +1088,23 @@ class Racer {
       this.x -= closest.right.x * sign * excess;
       this.z -= closest.right.z * sign * excess;
 
-      // Remove outward velocity component and scrub a bit of speed
+      // Remove outward velocity component smoothly
       const vOut = this.vx * closest.right.x * sign + this.vz * closest.right.z * sign;
       if (vOut > 0) {
-        this.vx -= closest.right.x * sign * vOut * 1.15;
-        this.vz -= closest.right.z * sign * vOut * 1.15;
+        this.vx -= closest.right.x * sign * vOut * 1.08;
+        this.vz -= closest.right.z * sign * vOut * 1.08;
       }
-      this.vx *= 0.92;
-      this.vz *= 0.92;
+
+      // Frame-rate-independent guardrail scrub (no sticky velcro damping)
+      const wallDamp = Math.exp(-(this.isPlayer ? 2.2 : 1.5) * dt);
+      this.vx *= wallDamp;
+      this.vz *= wallDamp;
+
+      // Gently deflect heading toward track tangent so cars glide off rails cleanly
+      const trackHeading = Math.atan2(closest.point.tx, closest.point.tz);
+      const hDiff = wrapAngle(trackHeading - this.heading);
+      const deflectRate = this.isPlayer ? 2.5 : 6.0;
+      this.heading = wrapAngle(this.heading + hDiff * clamp(deflectRate * dt, 0, 1));
 
       // Guardrail tap interrupts active drift combo
       if (this.isPlayer && this.driftCombo > 120) {
@@ -1084,7 +1144,7 @@ class Racer {
       // Bank combo & grant satisfying mini drift-exit boost!
       if (this.driftCombo > 80) {
         this.totalDriftScore += Math.floor(this.driftCombo);
-        this.driftBoostTimer = 0.65;
+        this.driftBoostTimer = this.isPlayer ? 0.78 : 0.45;
       }
       this.driftCombo = 0;
     }
@@ -1113,12 +1173,12 @@ class Racer {
     this.trackIndex = newIdx;
     this.totalProgress = (this.lap - 1) * n + newIdx;
 
-    // 6. Sync 3D Car Visuals (position, yaw, wheel steering, body roll, brake lights)
+    // 6. Sync 3D Car Visuals (position, yaw, wheel steering & spin, body roll, brake lights, boost flame)
     this.steerAngle += (ctrl.steer * 0.48 - this.steerAngle) * clamp(14 * dt, 0, 1);
-    this.syncMesh(newLateral);
+    this.syncMesh(newLateral, newForward, dt);
   }
 
-  syncMesh(lateralVel) {
+  syncMesh(lateralVel, forwardVel = 0, dt = 0) {
     this.visual.root.position.set(this.x, this.y, this.z);
     this.visual.root.rotation.y = this.heading;
 
@@ -1132,8 +1192,27 @@ class Racer {
       pivot.rotation.y = this.steerAngle;
     }
 
+    // Spin all 4 wheels proportional to forward velocity
+    if (dt > 0 && this.visual.wheelSpins) {
+      const spinDelta = (forwardVel / 0.34) * dt;
+      for (const spinGroup of this.visual.wheelSpins) {
+        spinGroup.rotation.x += spinDelta;
+      }
+    }
+
+    // Drift-exit exhaust afterfire cones
+    if (this.visual.boostFlames) {
+      const activeFlame = this.driftBoostTimer > 0;
+      for (const flame of this.visual.boostFlames) {
+        flame.visible = activeFlame;
+        if (activeFlame) {
+          flame.scale.set(1, 1, 0.78 + Math.random() * 0.48);
+        }
+      }
+    }
+
     // Taillights glow bright crimson when braking or drifting
-    this.visual.tailMat.color.setHex(this.ctrl.brake > 0.1 || this.ctrl.drift ? 0xff2238 : 0x7d101c);
+    this.visual.setBrakeLights(this.ctrl.brake > 0.1 || this.ctrl.drift);
   }
 }
 
@@ -1245,7 +1324,7 @@ function startRace() {
   raceState = 'racing';
 
   // Reset all 4 cars onto the Mount Akina starting grid (only 1 controlled by user!)
-  player.reset(2, 4.0);
+  player.reset(2, 3.8);
   track.rivals.forEach((cfg, idx) => {
     racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
   });
@@ -1299,14 +1378,16 @@ function updateCamera(dt) {
   if (!player) return;
 
   if (raceState !== 'racing') {
-    // Scenic orbit over starting grid while on menu/finish
-    const t = performance.now() * 0.00025;
+    // Showcase orbit closer to the AE86 and rivals on the Akina grid
+    const t = performance.now() * 0.00028;
+    const radius = 9.8;
+    const height = 3.4;
     camera.position.set(
-      player.x + Math.sin(t) * 16,
-      player.y + 7.2,
-      player.z + Math.cos(t) * 16
+      player.x + Math.sin(t) * radius,
+      player.y + height,
+      player.z + Math.cos(t) * radius
     );
-    camera.lookAt(player.x, player.y + 1.2, player.z + 4);
+    camera.lookAt(player.x - 1.2, player.y + 1.0, player.z + 2.8);
     return;
   }
 
@@ -1502,14 +1583,14 @@ function animate(timestamp) {
     };
 
     for (const car of racers) {
-      car.update(dt, playerInput, effects, raceTime, player.totalProgress);
+      car.update(dt, playerInput, effects, raceTime, player.totalProgress, racers);
     }
     resolveCarCollisions();
     effects.update(dt);
     updateHUD();
 
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
-    audio.update(clamp(player.speed / 58, 0, 1), playerInput.throttle > 0, driftIntensity, true);
+    audio.update(clamp(player.speed / 60, 0, 1), playerInput.throttle > 0, driftIntensity, true);
   } else {
     audio.update(0, false, 0, false);
   }
@@ -1554,7 +1635,7 @@ async function init() {
       accent: '#151820',
       isPlayer: true,
       startIndex: 2,
-      laneOffset: 4.0,
+      laneOffset: 3.8,
     },
     scene,
     track
