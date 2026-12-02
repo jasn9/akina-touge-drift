@@ -536,10 +536,23 @@ class TougeTrack {
     const dz = z - p.z;
     const lateral = dx * r.x + dz * r.z; // +Right, -Left
     const along = dx * p.tx + dz * p.tz;
+    const prevP = this.getPoint(bestIdx - 1);
     const nextP = this.getPoint(bestIdx + 1);
-    const segLen = Math.hypot(nextP.x - p.x, nextP.z - p.z) || 1;
-    const frac = clamp(along / segLen, -0.5, 0.99);
-    const y = p.y + (nextP.y - p.y) * Math.max(0, frac);
+    const prevSeg = Math.hypot(p.x - prevP.x, p.z - prevP.z) || 1;
+    const nextSeg = Math.hypot(nextP.x - p.x, nextP.z - p.z) || 1;
+
+    // Bidirectional C0-continuous elevation interpolation (zero staircase bumps!)
+    let y;
+    if (along >= 0) {
+      const frac = clamp(along / nextSeg, 0, 1);
+      y = p.y + (nextP.y - p.y) * frac;
+    } else {
+      const frac = clamp(-along / prevSeg, 0, 1);
+      y = p.y + (prevP.y - p.y) * frac;
+    }
+
+    // Smooth road slope pitch along track tangent (positive dy => nose pitches up => negative rotX)
+    const slopePitch = -Math.atan2(nextP.y - prevP.y, prevSeg + nextSeg);
 
     return {
       index: bestIdx,
@@ -547,6 +560,7 @@ class TougeTrack {
       right: r,
       lateral,
       y,
+      slopePitch,
       dist: Math.sqrt(bestDistSq),
     };
   }
@@ -1415,6 +1429,9 @@ class Racer {
     this.vz = 0;
     this.angularVel = 0;
     this.steerAngle = 0;
+    this.visualRoll = 0;
+    this.visualPitch = 0;
+    this.roadSlopePitch = 0;
 
     // Telemetry / drift state
     this.speed = 0;
@@ -1693,9 +1710,11 @@ class Racer {
     this.z += this.vz * dt;
     this.speed = Math.hypot(this.vx, this.vz);
 
-    // 3. Track Projection, Elevation & Smooth Frame-Rate-Independent Guardrail Containment
+    // 3. Track Projection, Smooth Elevation & Frame-Rate-Independent Guardrail Containment
     const closest = this.track.findClosest(this.x, this.z, this.trackIndex);
-    this.y = closest.y;
+    const elevAlpha = 1 - Math.exp(-24 * dt);
+    this.y += (closest.y - this.y) * elevAlpha;
+    this.roadSlopePitch += ((closest.slopePitch || 0) - this.roadSlopePitch) * (1 - Math.exp(-10 * dt));
 
     const maxLat = this.track.halfWidth - 1.25;
     if (Math.abs(closest.lateral) > maxLat) {
@@ -1827,14 +1846,23 @@ class Racer {
   }
 
   syncMesh(lateralVel, forwardVel = 0, dt = 0) {
-    this.visual.root.position.set(this.x, this.y, this.z);
+    // Asphalt ribbon sits at y + 0.04; plant tires flush on top of the road surface
+    this.visual.root.position.set(this.x, this.y + 0.04, this.z);
     this.visual.root.rotation.y = this.heading;
 
-    // Body roll leans outside the turn during drifts
-    const targetRoll = clamp(lateralVel * 0.012 + this.ctrl.steer * 0.04, -0.14, 0.14);
-    const targetPitch = (this.ctrl.brake > 0 ? 0.035 : 0) - (this.ctrl.throttle > 0 || this.nosActive ? 0.03 : 0);
-    this.visual.tiltGroup.rotation.z = targetRoll;
-    this.visual.tiltGroup.rotation.x = targetPitch;
+    // Smooth suspension roll & pitch (eliminates harsh snapping/jitter!)
+    const targetRoll = clamp(lateralVel * 0.011 + this.ctrl.steer * 0.036, -0.13, 0.13);
+    const targetPitch = (this.ctrl.brake > 0 ? 0.032 : 0) - (this.ctrl.throttle > 0 || this.nosActive ? 0.026 : 0);
+    if (dt > 0) {
+      const suspAlpha = 1 - Math.exp(-10 * dt);
+      this.visualRoll += (targetRoll - this.visualRoll) * suspAlpha;
+      this.visualPitch += (targetPitch - this.visualPitch) * suspAlpha;
+    } else {
+      this.visualRoll = targetRoll;
+      this.visualPitch = targetPitch;
+    }
+    this.visual.tiltGroup.rotation.z = this.visualRoll;
+    this.visual.tiltGroup.rotation.x = this.visualPitch + this.roadSlopePitch;
 
     for (const pivot of this.visual.frontPivots) {
       pivot.rotation.y = this.steerAngle;
@@ -2320,7 +2348,7 @@ function resolveCarCollisions() {
   // Re-clamp inside guardrails and immediately sync 3D transforms so zero overlap renders
   for (const car of touched) {
     clampCarInsideGuardrails(car);
-    car.visual.root.position.set(car.x, car.y, car.z);
+    car.visual.root.position.set(car.x, car.y + 0.04, car.z);
     car.visual.root.rotation.y = car.heading;
   }
 }
@@ -2331,14 +2359,14 @@ function updateCamera(dt) {
   if (raceState !== 'racing') {
     // Showcase orbit closer to the AE86 and rivals on the Akina grid (offset right so left menu stays clear!)
     const t = performance.now() * 0.00028;
-    const radius = 9.6;
-    const height = 3.2;
+    const radius = 9.4;
+    const height = 2.9;
     camera.position.set(
       player.x + Math.sin(t) * radius,
       player.y + height,
       player.z + Math.cos(t) * radius
     );
-    camera.lookAt(player.x - 1.4, player.y + 0.95, player.z + 2.6);
+    camera.lookAt(player.x - 1.3, player.y + 0.9, player.z + 2.4);
     return;
   }
 
@@ -2358,10 +2386,10 @@ function updateCamera(dt) {
 
   if (cameraMode === 2) {
     // Hood / bumper view
-    camera.position.set(player.x + fx * 1.1 + shakeX * 0.4, player.y + 1.55 + shakeY * 0.4, player.z + fz * 1.1);
-    camera.lookAt(player.x + fx * 26, player.y + 1.1, player.z + fz * 26);
+    camera.position.set(player.x + fx * 1.1 + shakeX * 0.4, player.y + 1.58 + shakeY * 0.4, player.z + fz * 1.1);
+    camera.lookAt(player.x + fx * 26, player.y + 1.12, player.z + fz * 26);
     const hoodFov = 70 + (player.nosActive ? 9 : 0);
-    camera.fov += (hoodFov - camera.fov) * clamp(6 * dt, 0, 1);
+    camera.fov += (hoodFov - camera.fov) * (1 - Math.exp(-6 * dt));
     camera.updateProjectionMatrix();
     return;
   }
@@ -2372,39 +2400,42 @@ function updateCamera(dt) {
   if (player.speed > 8) {
     const vNormX = player.vx / player.speed;
     const vNormZ = player.vz / player.speed;
-    dirX = fx * 0.55 + vNormX * 0.45;
-    dirZ = fz * 0.55 + vNormZ * 0.45;
+    dirX = fx * 0.58 + vNormX * 0.42;
+    dirZ = fz * 0.58 + vNormZ * 0.42;
     const len = Math.hypot(dirX, dirZ) || 1;
     dirX /= len;
     dirZ /= len;
   }
 
-  const distBack = (cameraMode === 1 ? 13.5 : 9.4) + (player.nosActive ? 0.85 : 0);
-  const height = cameraMode === 1 ? 5.6 : 3.9;
+  const distBack = (cameraMode === 1 ? 12.8 : 8.8) + (player.nosActive ? 0.85 : 0);
+  const height = cameraMode === 1 ? 5.1 : 3.45;
 
   const targetCamX = player.x - dirX * distBack;
   const targetCamY = player.y + height;
   const targetCamZ = player.z - dirZ * distBack;
 
-  const followLerp = clamp(8.5 * dt, 0, 1);
-  camPos.x += (targetCamX - camPos.x) * followLerp;
-  camPos.y += (targetCamY - camPos.y) * followLerp;
-  camPos.z += (targetCamZ - camPos.z) * followLerp;
+  // Frame-rate-independent exponential damping (butter-smooth at 30, 60, or 120 Hz!)
+  const followXZ = 1 - Math.exp(-10.5 * dt);
+  const followY = 1 - Math.exp(-8.5 * dt);
+  camPos.x += (targetCamX - camPos.x) * followXZ;
+  camPos.y += (targetCamY - camPos.y) * followY;
+  camPos.z += (targetCamZ - camPos.z) * followXZ;
 
   const lookTargetX = player.x + dirX * 14;
-  const lookTargetY = player.y + 1.3;
+  const lookTargetY = player.y + 1.2;
   const lookTargetZ = player.z + dirZ * 14;
 
-  camLook.x += (lookTargetX - camLook.x) * clamp(12 * dt, 0, 1);
-  camLook.y += (lookTargetY - camLook.y) * clamp(12 * dt, 0, 1);
-  camLook.z += (lookTargetZ - camLook.z) * clamp(12 * dt, 0, 1);
+  const lookAlpha = 1 - Math.exp(-14.5 * dt);
+  camLook.x += (lookTargetX - camLook.x) * lookAlpha;
+  camLook.y += (lookTargetY - camLook.y) * (1 - Math.exp(-10 * dt));
+  camLook.z += (lookTargetZ - camLook.z) * lookAlpha;
 
   camera.position.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z);
   camera.lookAt(camLook);
 
   // Speed-sensitive FOV with dramatic NFS Nitrous surge
   const targetFov = 62 + clamp((player.speed / 60) * 14, 0, 14) + (player.nosActive ? 10 : 0);
-  camera.fov += (targetFov - camera.fov) * clamp(5.5 * dt, 0, 1);
+  camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
   camera.updateProjectionMatrix();
 }
 
