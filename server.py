@@ -6,11 +6,13 @@ import json
 import math
 import os
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
-LEADERBOARD_FILE = BASE_DIR / "leaderboard.json"
+LEADERBOARD_FILE = Path(os.environ.get("LEADERBOARD_PATH", str(BASE_DIR / "leaderboard.json")))
+LEADERBOARD_LOCK = threading.Lock()
 
 # Control points (x, z, elevation_y) forming a winding Mount Akina-inspired
 # closed-loop touge course with fast sweepers and consecutive hairpin switchbacks.
@@ -171,7 +173,7 @@ def build_touge_track(samples_per_segment=16):
 TRACK_DATA = build_touge_track()
 
 
-def load_leaderboard():
+def _read_leaderboard_unlocked():
     if not LEADERBOARD_FILE.exists():
         return []
     try:
@@ -182,14 +184,21 @@ def load_leaderboard():
         return []
 
 
+def load_leaderboard():
+    with LEADERBOARD_LOCK:
+        return _read_leaderboard_unlocked()
+
+
 def save_leaderboard_entry(entry):
-    entries = load_leaderboard()
-    entries.append(entry)
-    entries.sort(key=lambda e: (-e.get("driftScore", 0), e.get("raceTime", 9999.0)))
-    entries = entries[:10]
-    with LEADERBOARD_FILE.open("w", encoding="utf-8") as fh:
-        json.dump(entries, fh, indent=2)
-    return entries
+    with LEADERBOARD_LOCK:
+        entries = _read_leaderboard_unlocked()
+        entries.append(entry)
+        entries.sort(key=lambda e: (-e.get("driftScore", 0), e.get("raceTime", 9999.0)))
+        entries = entries[:10]
+        LEADERBOARD_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with LEADERBOARD_FILE.open("w", encoding="utf-8") as fh:
+            json.dump(entries, fh, indent=2)
+        return entries
 
 
 class DriftGameHandler(SimpleHTTPRequestHandler):
@@ -214,7 +223,7 @@ class DriftGameHandler(SimpleHTTPRequestHandler):
             self._send_json({"entries": load_leaderboard()})
             return
         if parsed.path == "/api/health":
-            self._send_json({"status": "ok", "track": TRACK_DATA["name"]})
+            self._send_json({"status": "ok", "track": TRACK_DATA["name"], "backend": "python"})
             return
         super().do_GET()
 

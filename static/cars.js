@@ -10,6 +10,37 @@ const CJK_SERIF = '"Noto Serif CJK JP", "Hiragino Mincho ProN", "Yu Mincho", ser
 
 let sharedHeadlightPoolTex = null;
 let sharedShadowTex = null;
+let sharedRadialGlowTex = null;
+
+function createPaintMaterial({ color, roughness = 0.22, metalness = 0.25, clearcoat = 1.0, clearcoatRoughness = 0.12 }) {
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    roughness,
+    metalness,
+    clearcoat,
+    clearcoatRoughness,
+    envMapIntensity: 1.35,
+  });
+}
+
+function createRadialGlowTexture() {
+  if (sharedRadialGlowTex) return sharedRadialGlowTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.42)');
+  grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.10)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  sharedRadialGlowTex = tex;
+  return tex;
+}
 
 function createHeadlightPoolTexture() {
   if (sharedHeadlightPoolTex) return sharedHeadlightPoolTex;
@@ -19,19 +50,19 @@ function createHeadlightPoolTexture() {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, 256, 512);
 
-  // Twin overlapping soft warm-white pools projecting forward (+Y in texture -> +Z in world)
-  for (const cx of [92, 164]) {
+  // Twin overlapping xenon-warm headlight pools projecting forward onto wet asphalt
+  for (const cx of [90, 166]) {
     ctx.save();
-    ctx.translate(cx, 380);
-    ctx.scale(0.68, 1.55);
-    const grad = ctx.createRadialGradient(0, 0, 8, 0, -60, 210);
-    grad.addColorStop(0.0, 'rgba(255, 246, 206, 0.78)');
-    grad.addColorStop(0.32, 'rgba(255, 238, 185, 0.36)');
-    grad.addColorStop(0.7, 'rgba(255, 226, 160, 0.10)');
-    grad.addColorStop(1.0, 'rgba(255, 220, 145, 0.0)');
+    ctx.translate(cx, 385);
+    ctx.scale(0.68, 1.62);
+    const grad = ctx.createRadialGradient(0, 0, 8, 0, -60, 212);
+    grad.addColorStop(0.0, 'rgba(235, 246, 255, 0.86)');
+    grad.addColorStop(0.30, 'rgba(215, 234, 255, 0.40)');
+    grad.addColorStop(0.68, 'rgba(180, 212, 255, 0.12)');
+    grad.addColorStop(1.0, 'rgba(160, 200, 255, 0.0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, -40, 210, 0, Math.PI * 2);
+    ctx.arc(0, -40, 212, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -54,9 +85,9 @@ function createContactShadowTexture() {
   ctx.translate(128, 256);
   ctx.scale(1.0, 2.0);
   const grad = ctx.createRadialGradient(0, 0, 32, 0, 0, 122);
-  grad.addColorStop(0.0, 'rgba(3, 5, 10, 0.88)');
-  grad.addColorStop(0.58, 'rgba(3, 5, 10, 0.56)');
-  grad.addColorStop(1.0, 'rgba(3, 5, 10, 0.0)');
+  grad.addColorStop(0.0, 'rgba(2, 4, 8, 0.92)');
+  grad.addColorStop(0.58, 'rgba(2, 4, 8, 0.62)');
+  grad.addColorStop(1.0, 'rgba(2, 4, 8, 0.0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(0, 0, 122, 0, Math.PI * 2);
@@ -426,45 +457,83 @@ function addWheelArchFlares(parent, { x, frontZ, rearZ, radius = 0.41, mat }) {
   }
 }
 
-function addHeadlightPoolAndShadow(root, isPlayer) {
+function addHeadlightPoolAndShadow(root, modelId, isPlayer) {
   // Soft under-car contact shadow
   const shadowMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2.45, 4.95),
     new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       depthWrite: false,
     })
   );
   shadowMesh.rotation.x = -Math.PI / 2;
-  shadowMesh.position.set(0, 0.06, 0);
+  shadowMesh.position.set(0, 0.058, 0);
   root.add(shadowMesh);
 
-  // Soft radial-gradient twin headlight light pool hugging the road at y = 0.09
+  // Subtle NFS Underground neon underglow reflection on wet midnight asphalt
+  const underglowColors = {
+    ae86: 0x32e0ff,
+    fd3s: 0xffb300,
+    fc3s: 0x86c8ff,
+    r32: 0xff223c,
+  };
+  const underglowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.25, 5.5),
+    new THREE.MeshBasicMaterial({
+      map: createRadialGlowTexture(),
+      color: underglowColors[modelId] || 0x32e0ff,
+      transparent: true,
+      opacity: isPlayer ? 0.34 : 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  underglowMesh.rotation.x = -Math.PI / 2;
+  underglowMesh.position.set(0, 0.068, 0);
+  root.add(underglowMesh);
+
+  // Soft radial-gradient xenon twin headlight pool hugging the wet road at y = 0.09
   const poolMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(7.2, 16.5),
+    new THREE.PlaneGeometry(7.6, 17.5),
     new THREE.MeshBasicMaterial({
       map: createHeadlightPoolTexture(),
       transparent: true,
-      opacity: isPlayer ? 0.56 : 0.34,
+      opacity: isPlayer ? 0.62 : 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
   poolMesh.rotation.x = -Math.PI / 2;
-  poolMesh.position.set(0, 0.09, 9.6);
+  poolMesh.position.set(0, 0.09, 10.1);
   root.add(poolMesh);
+
+  // Crimson taillight/brake wet-asphalt reflection pool behind the rear bumper
+  const brakeGlowMat = new THREE.MeshBasicMaterial({
+    map: createRadialGlowTexture(),
+    color: 0xff1e34,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const brakeGlowMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2), brakeGlowMat);
+  brakeGlowMesh.rotation.x = -Math.PI / 2;
+  brakeGlowMesh.position.set(0, 0.082, -3.45);
+  root.add(brakeGlowMesh);
+
+  return { brakeGlowMat };
 }
 
 // ============================================================================
 // 1. AE86 — Takumi Fujiwara's Toyota Sprinter Trueno GT-APEX (Panda 3-Door)
 // ============================================================================
 function buildAE86(tiltGroup, root) {
-  const pandaWhite = new THREE.MeshStandardMaterial({ color: 0xf2f5fa, roughness: 0.28, metalness: 0.16 });
-  const pandaBlack = new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.48, metalness: 0.18 });
+  const pandaWhite = createPaintMaterial({ color: 0xf4f7fc, roughness: 0.22, metalness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.1 });
+  const pandaBlack = createPaintMaterial({ color: 0x161a24, roughness: 0.34, metalness: 0.24, clearcoat: 0.65, clearcoatRoughness: 0.2 });
   const rubberMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.72, metalness: 0.08 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x121d33, roughness: 0.09, metalness: 0.85 });
+  const glassMat = createPaintMaterial({ color: 0x0d182d, roughness: 0.06, metalness: 0.85, clearcoat: 1.0, clearcoatRoughness: 0.05 });
   const tailMat = new THREE.MeshBasicMaterial({ color: 0xb01622 });
   const amberMat = new THREE.MeshBasicMaterial({ color: 0xf4931d });
   const fogMat = new THREE.MeshBasicMaterial({ color: 0xffd32b });
@@ -625,9 +694,9 @@ function buildAE86(tiltGroup, root) {
 // 2. FD3S — Keisuke Takahashi's Mazda RX-7 Type R (Competition Yellow)
 // ============================================================================
 function buildFD3S(tiltGroup, root) {
-  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf7c600, roughness: 0.24, metalness: 0.22 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.48, metalness: 0.2 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0e172a, roughness: 0.08, metalness: 0.88 });
+  const yellowMat = createPaintMaterial({ color: 0xffca08, roughness: 0.18, metalness: 0.28, clearcoat: 1.0, clearcoatRoughness: 0.08 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.44, metalness: 0.22 });
+  const glassMat = createPaintMaterial({ color: 0x0b1528, roughness: 0.05, metalness: 0.88, clearcoat: 1.0, clearcoatRoughness: 0.05 });
   const tailMat = new THREE.MeshBasicMaterial({ color: 0xb01622 });
   const amberMat = new THREE.MeshBasicMaterial({ color: 0xffa624 });
 
@@ -787,9 +856,9 @@ function buildFD3S(tiltGroup, root) {
 // 3. FC3S — Ryosuke Takahashi's Mazda Savanna RX-7 ∞ III (Crystal White)
 // ============================================================================
 function buildFC3S(tiltGroup, root) {
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xeef3fa, roughness: 0.24, metalness: 0.20 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.46, metalness: 0.18 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x101a2e, roughness: 0.09, metalness: 0.86 });
+  const whiteMat = createPaintMaterial({ color: 0xf2f6fd, roughness: 0.19, metalness: 0.22, clearcoat: 1.0, clearcoatRoughness: 0.09 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.44, metalness: 0.2 });
+  const glassMat = createPaintMaterial({ color: 0x0c172b, roughness: 0.06, metalness: 0.86, clearcoat: 1.0, clearcoatRoughness: 0.05 });
   const tailMat = new THREE.MeshBasicMaterial({ color: 0xb01622 });
   const amberMat = new THREE.MeshBasicMaterial({ color: 0xf5921d });
 
@@ -941,11 +1010,11 @@ function buildFC3S(tiltGroup, root) {
 // 4. R32 — Takeshi Nakazato's Nissan Skyline GT-R (BNR32 Black Pearl)
 // ============================================================================
 function buildR32(tiltGroup, root) {
-  // Glossy Black Pearl tuned so it catches midnight moonlight & sodium rim light cleanly
-  const blackPearl = new THREE.MeshStandardMaterial({ color: 0x2b3242, roughness: 0.24, metalness: 0.36 });
-  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x12161f, roughness: 0.55, metalness: 0.22 });
-  const intercoolerMat = new THREE.MeshStandardMaterial({ color: 0xc2cfe0, roughness: 0.32, metalness: 0.78 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x101c30, roughness: 0.08, metalness: 0.86 });
+  // Glossy Black Pearl clearcoat catches midnight moonlight, neon horizon & streetlights cleanly
+  const blackPearl = createPaintMaterial({ color: 0x262f42, roughness: 0.18, metalness: 0.44, clearcoat: 1.0, clearcoatRoughness: 0.08 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x12161f, roughness: 0.5, metalness: 0.24 });
+  const intercoolerMat = new THREE.MeshStandardMaterial({ color: 0xc8d5e8, roughness: 0.24, metalness: 0.85 });
+  const glassMat = createPaintMaterial({ color: 0x0c182c, roughness: 0.05, metalness: 0.88, clearcoat: 1.0, clearcoatRoughness: 0.05 });
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8e2 });
   const amberMat = new THREE.MeshBasicMaterial({ color: 0xf49620 });
   const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xc41422 });
@@ -1148,7 +1217,7 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const tiltGroup = new THREE.Group();
   root.add(tiltGroup);
 
-  addHeadlightPoolAndShadow(root, isPlayer);
+  const { brakeGlowMat } = addHeadlightPoolAndShadow(root, modelId, isPlayer);
 
   let parts;
   switch (modelId) {
@@ -1174,6 +1243,9 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
     frontPivots: parts.frontPivots,
     wheelSpins: parts.wheelSpins,
     boostFlames: parts.boostFlames,
-    setBrakeLights: parts.setBrakeLights,
+    setBrakeLights(active) {
+      parts.setBrakeLights(active);
+      brakeGlowMat.opacity = active ? 0.66 : 0.22;
+    },
   };
 }

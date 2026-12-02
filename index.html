@@ -3,17 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Akina Touge Drift — 3D Racing</title>
+  <title>Akina Touge Drift — Need for Speed Touge Edition</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <div id="game-container"></div>
+  <canvas id="speed-lines"></canvas>
+  <div id="nos-vignette"></div>
 
-  <!-- Live Racing HUD -->
+  <!-- Live Need-for-Speed Style Racing HUD -->
   <div id="hud" class="hidden">
     <div class="hud-top-left">
       <div class="stat-pill position-pill">
-        <span class="label">POS</span>
+        <span class="label">POSITION</span>
         <span id="hud-pos" class="value">1<small>/4</small></span>
       </div>
       <div class="stat-pill">
@@ -25,23 +27,26 @@
         <span id="hud-time" class="value mono">00:00.00</span>
       </div>
       <div class="stat-pill score-pill">
-        <span class="label">DRIFT PTS</span>
+        <span class="label">DRIFT REP</span>
         <span id="hud-total-drift" class="value mono">0</span>
       </div>
     </div>
 
     <div id="drift-banner" class="drift-banner hidden">
-      <div class="drift-title">DRIFT!</div>
+      <div class="drift-header">
+        <span class="drift-title">CANYON DRIFT</span>
+        <span id="drift-mult" class="drift-mult">x1</span>
+      </div>
       <div class="drift-meta">
-        <span id="drift-combo" class="drift-combo">+0</span>
+        <span id="drift-combo" class="drift-combo mono">+0</span>
         <span id="drift-angle" class="drift-angle">0°</span>
       </div>
     </div>
 
     <div class="hud-top-right">
       <div class="minimap-box">
-        <canvas id="minimap" width="176" height="176"></canvas>
-        <div class="minimap-label">MT. AKINA</div>
+        <canvas id="minimap" width="184" height="184"></canvas>
+        <div class="minimap-label">MT. AKINA • CANYON RADAR</div>
       </div>
       <div id="standings" class="standings-card"></div>
     </div>
@@ -52,6 +57,7 @@
         <span><kbd>S</kbd>/<kbd>↓</kbd> Brake</span>
         <span><kbd>A</kbd><kbd>D</kbd> Steer</span>
         <span><kbd>SPACE</kbd> Drift</span>
+        <span><kbd>N</kbd>/<kbd>E</kbd> Nitrous</span>
         <span><kbd>C</kbd> Cam</span>
         <span><kbd>R</kbd> Reset</span>
         <span><kbd>M</kbd> Audio</span>
@@ -60,49 +66,59 @@
 
     <div class="hud-bottom-right">
       <div class="cluster">
-        <div class="pedals">
-          <div class="pedal-row">
-            <span>THR</span>
-            <div class="bar"><div id="bar-throttle" class="fill throttle"></div></div>
+        <div class="telemetry-col">
+          <div class="pedals">
+            <div class="pedal-row">
+              <span>THR</span>
+              <div class="bar"><div id="bar-throttle" class="fill throttle"></div></div>
+            </div>
+            <div class="pedal-row">
+              <span>BRK</span>
+              <div class="bar"><div id="bar-brake" class="fill brake"></div></div>
+            </div>
+            <div class="pedal-row">
+              <span>DRF</span>
+              <div class="bar"><div id="bar-drift" class="fill drift"></div></div>
+            </div>
+            <div class="pedal-row">
+              <span class="nos-lbl">N2O</span>
+              <div class="bar nos-bar"><div id="bar-nos" class="fill nos"></div></div>
+            </div>
           </div>
-          <div class="pedal-row">
-            <span>BRK</span>
-            <div class="bar"><div id="bar-brake" class="fill brake"></div></div>
-          </div>
-          <div class="pedal-row">
-            <span>DRF</span>
-            <div class="bar"><div id="bar-drift" class="fill drift"></div></div>
-          </div>
-        </div>
-        <div class="speedo">
-          <div id="hud-speed" class="speed-num mono">0</div>
-          <div class="speed-unit">KM/H</div>
           <div class="rpm-track"><div id="hud-rpm" class="rpm-fill"></div></div>
-          <div class="gear-row">GEAR <span id="hud-gear">1</span></div>
+        </div>
+
+        <div class="tach-wrap">
+          <canvas id="tach-canvas" width="184" height="184"></canvas>
+          <div class="tach-center">
+            <div id="hud-speed" class="speed-num mono">0</div>
+            <div class="speed-unit">KM/H</div>
+            <div class="gear-pill">G<span id="hud-gear">1</span></div>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Start / Finish Overlay -->
+  <!-- Start / Finish Overlay (NFS Underground / Carbon Showcase Layout) -->
   <div id="overlay" class="overlay">
     <div class="modal">
-      <div class="badge">INITIAL D INSPIRED • THREE.JS + PYTHON HTTP</div>
+      <div class="badge">AKINA MIDNIGHT UNDERGROUND • 3D TOUGE</div>
       <h1 id="overlay-title">AKINA TOUGE DRIFT</h1>
       <p id="overlay-subtitle" class="subtitle">
-        Midnight mountain pass with consecutive hairpins. You drive the <strong>AE86 Trueno</strong> against 3 AI touge rivals.
+        Wet midnight canyon switchbacks. Drive Takumi's <strong>AE86 Trueno</strong> against Keisuke's RX-7 FD, Ryosuke's RX-7 FC &amp; Nakazato's GT-R R32.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
         <div class="summary-grid">
           <div><span class="label">FINISH</span><strong id="sum-pos">1st</strong></div>
-          <div><span class="label">RACE TIME</span><strong id="sum-time">00:00.00</strong></div>
-          <div><span class="label">DRIFT SCORE</span><strong id="sum-drift">0</strong></div>
+          <div><span class="label">RACE TIME</span><strong id="sum-time" class="mono">00:00.00</strong></div>
+          <div><span class="label">DRIFT REP</span><strong id="sum-drift" class="mono">0</strong></div>
         </div>
       </div>
 
       <div class="driver-row">
-        <label for="driver-name">Driver Name</label>
+        <label for="driver-name">DRIVER</label>
         <input id="driver-name" type="text" value="Takumi" maxlength="20" />
       </div>
 
@@ -111,12 +127,14 @@
         <div><kbd>S</kbd> / <kbd>↓</kbd> Brake / Reverse</div>
         <div><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd> Steer</div>
         <div><kbd>SPACE</kbd> Handbrake Drift</div>
+        <div><kbd>N</kbd> / <kbd>E</kbd> Nitrous Boost (N2O)</div>
+        <div><kbd>C</kbd> Camera • <kbd>M</kbd> Audio</div>
       </div>
 
-      <button id="start-btn" class="start-btn">START TOUGE RACE</button>
+      <button id="start-btn" class="start-btn">IGNITE TOUGE RACE</button>
 
       <div class="leaderboard-box">
-        <div class="lb-title">PYTHON SERVER LEADERBOARD</div>
+        <div class="lb-title">AKINA MIDNIGHT LEADERBOARD</div>
         <div id="leaderboard-list" class="lb-list">Loading...</div>
       </div>
     </div>

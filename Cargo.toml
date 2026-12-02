@@ -1,0 +1,9 @@
+[package]
+name = "akina-touge-drift"
+version = "0.2.0"
+edition = "2021"
+description = "Zero-dependency Rust HTTP backend for Akina Touge Drift 3D racing game"
+
+[[bin]]
+name = "akina-server"
+path = "src/main.rs"

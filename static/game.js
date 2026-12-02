@@ -21,12 +21,19 @@ const HUD_GEAR = document.getElementById('hud-gear');
 const BAR_THROTTLE = document.getElementById('bar-throttle');
 const BAR_BRAKE = document.getElementById('bar-brake');
 const BAR_DRIFT = document.getElementById('bar-drift');
+const BAR_NOS = document.getElementById('bar-nos');
 const DRIFT_BANNER = document.getElementById('drift-banner');
+const DRIFT_MULT = document.getElementById('drift-mult');
 const DRIFT_COMBO = document.getElementById('drift-combo');
 const DRIFT_ANGLE = document.getElementById('drift-angle');
 const STANDINGS_EL = document.getElementById('standings');
 const MINIMAP_CANVAS = document.getElementById('minimap');
 const MINIMAP_CTX = MINIMAP_CANVAS.getContext('2d');
+const TACH_CANVAS = document.getElementById('tach-canvas');
+const TACH_CTX = TACH_CANVAS ? TACH_CANVAS.getContext('2d') : null;
+const SPEED_CANVAS = document.getElementById('speed-lines');
+const SPEED_CTX = SPEED_CANVAS ? SPEED_CANVAS.getContext('2d') : null;
+const NOS_VIGNETTE = document.getElementById('nos-vignette');
 const LEADERBOARD_EL = document.getElementById('leaderboard-list');
 const FINISH_SUMMARY = document.getElementById('finish-summary');
 const OVERLAY_TITLE = document.getElementById('overlay-title');
@@ -42,21 +49,49 @@ const keys = {
   left: false,
   right: false,
   drift: false,
+  nos: false,
 };
 
 let cameraMode = 0; // 0: Chase, 1: Wide Drift, 2: Hood
 let soundEnabled = true;
 
-// ---- Audio Engine (Web Audio API synth: engine hum + drift tire screech) ----
+// ---- Audio Engine (Realistic Waveshaped Combustion + Turbo BOV + Road Rush + Dual-Band Screech + NOS) ----
 class TougeAudio {
   constructor() {
     this.ctx = null;
-    this.engineOsc = null;
-    this.engineOsc2 = null;
+    this.oscA = null;
+    this.oscB = null;
+    this.oscHarm = null;
+    this.intakeNoiseGain = null;
+    this.formant1 = null;
+    this.formant2 = null;
+    this.engineLowpass = null;
     this.engineGain = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.nosFilter = null;
+    this.nosGain = null;
+    this.screechFilter1 = null;
+    this.screechFilter2 = null;
     this.screechGain = null;
-    this.screechFilter = null;
+    this.noiseBuffer = null;
+    this.pinkBuffer = null;
+    this.lastImpactTime = 0;
+    this.lastBovTime = 0;
+    this.lastGear = 1;
+    this.wasThrottle = false;
+    this.shiftCutUntil = 0;
     this.started = false;
+  }
+
+  _makeSaturationCurve(amount = 2.4) {
+    const n = 512;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = Math.tanh(x * amount);
+    }
+    return curve;
   }
 
   init() {
@@ -65,51 +100,160 @@ class TougeAudio {
     if (!AudioCtx) return;
     try {
       this.ctx = new AudioCtx();
+      const sr = this.ctx.sampleRate;
+
+      // White & pink-shaped noise buffers for combustion air, road rush, screech & BOV
+      const bufferSize = sr * 2;
+      this.noiseBuffer = this.ctx.createBuffer(1, bufferSize, sr);
+      this.pinkBuffer = this.ctx.createBuffer(1, bufferSize, sr);
+      const white = this.noiseBuffer.getChannelData(0);
+      const pink = this.pinkBuffer.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < bufferSize; i++) {
+        const w = Math.random() * 2 - 1;
+        white[i] = w;
+        b0 = 0.997 * b0 + w * 0.029;
+        b1 = 0.985 * b1 + w * 0.032;
+        b2 = 0.950 * b2 + w * 0.048;
+        pink[i] = clamp((b0 + b1 + b2 + w * 0.14) * 1.4, -1, 1);
+      }
+
+      // 1. Organic Waveshaped Combustion Core (detuned dual saw + octave triangle + air grit)
+      const shaper = this.ctx.createWaveShaper();
+      shaper.curve = this._makeSaturationCurve(2.2);
+      shaper.oversample = '2x';
+
+      // Highpass removes muddy bass boom while keeping warm mechanical exhaust body
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 155;
+      hp.Q.value = 0.7;
+
+      // Dual acoustic formants simulate exhaust manifold & ITB intake box resonance
+      this.formant1 = this.ctx.createBiquadFilter();
+      this.formant1.type = 'peaking';
+      this.formant1.frequency.value = 620;
+      this.formant1.Q.value = 1.4;
+      this.formant1.gain.value = 4.2;
+
+      this.formant2 = this.ctx.createBiquadFilter();
+      this.formant2.type = 'peaking';
+      this.formant2.frequency.value = 1650;
+      this.formant2.Q.value = 1.7;
+      this.formant2.gain.value = 3.2;
+
+      this.engineLowpass = this.ctx.createBiquadFilter();
+      this.engineLowpass.type = 'lowpass';
+      this.engineLowpass.frequency.value = 2200;
+      this.engineLowpass.Q.value = 0.9;
+
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0.0;
 
-      const engineFilter = this.ctx.createBiquadFilter();
-      engineFilter.type = 'lowpass';
-      engineFilter.frequency.value = 420;
+      const gA = this.ctx.createGain();
+      gA.gain.value = 0.34;
+      const gB = this.ctx.createGain();
+      gB.gain.value = 0.28;
+      const gH = this.ctx.createGain();
+      gH.gain.value = 0.22;
 
-      this.engineOsc = this.ctx.createOscillator();
-      this.engineOsc.type = 'sawtooth';
-      this.engineOsc.frequency.value = 65;
+      this.oscA = this.ctx.createOscillator();
+      this.oscA.type = 'sawtooth';
+      this.oscA.frequency.value = 88;
 
-      this.engineOsc2 = this.ctx.createOscillator();
-      this.engineOsc2.type = 'triangle';
-      this.engineOsc2.frequency.value = 130;
+      // Slight chorus detune removes artificial static synthesizer buzz
+      this.oscB = this.ctx.createOscillator();
+      this.oscB.type = 'sawtooth';
+      this.oscB.frequency.value = 88.6;
 
-      this.engineOsc.connect(engineFilter);
-      this.engineOsc2.connect(engineFilter);
-      engineFilter.connect(this.engineGain);
+      this.oscHarm = this.ctx.createOscillator();
+      this.oscHarm.type = 'triangle';
+      this.oscHarm.frequency.value = 176;
+
+      // Air intake grit blended right into the combustion shaper
+      const intakeSrc = this.ctx.createBufferSource();
+      intakeSrc.buffer = this.pinkBuffer;
+      intakeSrc.loop = true;
+      const intakeBp = this.ctx.createBiquadFilter();
+      intakeBp.type = 'bandpass';
+      intakeBp.frequency.value = 880;
+      intakeBp.Q.value = 0.9;
+      this.intakeNoiseGain = this.ctx.createGain();
+      this.intakeNoiseGain.gain.value = 0.16;
+
+      this.oscA.connect(gA);
+      this.oscB.connect(gB);
+      this.oscHarm.connect(gH);
+      gA.connect(shaper);
+      gB.connect(shaper);
+      gH.connect(shaper);
+      intakeSrc.connect(intakeBp);
+      intakeBp.connect(this.intakeNoiseGain);
+      this.intakeNoiseGain.connect(shaper);
+
+      shaper.connect(hp);
+      hp.connect(this.formant1);
+      this.formant1.connect(this.formant2);
+      this.formant2.connect(this.engineLowpass);
+      this.engineLowpass.connect(this.engineGain);
       this.engineGain.connect(this.ctx.destination);
-      this.engineOsc.start();
-      this.engineOsc2.start();
 
-      // White noise buffer for tire screech
-      const bufferSize = this.ctx.sampleRate * 2;
-      const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const output = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
-      }
-      const noise = this.ctx.createBufferSource();
-      noise.buffer = noiseBuffer;
-      noise.loop = true;
+      this.oscA.start();
+      this.oscB.start();
+      this.oscHarm.start();
+      intakeSrc.start();
 
-      this.screechFilter = this.ctx.createBiquadFilter();
-      this.screechFilter.type = 'bandpass';
-      this.screechFilter.frequency.value = 1350;
-      this.screechFilter.Q.value = 6.5;
+      // 2. High-Speed Wet Asphalt & Wind Rush Layer
+      const windSrc = this.ctx.createBufferSource();
+      windSrc.buffer = this.pinkBuffer;
+      windSrc.loop = true;
+      this.windFilter = this.ctx.createBiquadFilter();
+      this.windFilter.type = 'bandpass';
+      this.windFilter.frequency.value = 620;
+      this.windFilter.Q.value = 0.7;
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.value = 0.0;
+      windSrc.connect(this.windFilter);
+      this.windFilter.connect(this.windGain);
+      this.windGain.connect(this.ctx.destination);
+      windSrc.start();
 
+      // 3. Nitrous / Turbo Spool Whoosh Layer
+      const nosSrc = this.ctx.createBufferSource();
+      nosSrc.buffer = this.noiseBuffer;
+      nosSrc.loop = true;
+      this.nosFilter = this.ctx.createBiquadFilter();
+      this.nosFilter.type = 'bandpass';
+      this.nosFilter.frequency.value = 2300;
+      this.nosFilter.Q.value = 2.6;
+      this.nosGain = this.ctx.createGain();
+      this.nosGain.gain.value = 0.0;
+      nosSrc.connect(this.nosFilter);
+      this.nosFilter.connect(this.nosGain);
+      this.nosGain.connect(this.ctx.destination);
+      nosSrc.start();
+
+      // 4. Dual-Band Harmonic Tire Screech (howling rubber on wet asphalt)
+      const screechSrc = this.ctx.createBufferSource();
+      screechSrc.buffer = this.noiseBuffer;
+      screechSrc.loop = true;
+      this.screechFilter1 = this.ctx.createBiquadFilter();
+      this.screechFilter1.type = 'bandpass';
+      this.screechFilter1.frequency.value = 1320;
+      this.screechFilter1.Q.value = 7.5;
+      this.screechFilter2 = this.ctx.createBiquadFilter();
+      this.screechFilter2.type = 'bandpass';
+      this.screechFilter2.frequency.value = 2120;
+      this.screechFilter2.Q.value = 9.0;
       this.screechGain = this.ctx.createGain();
       this.screechGain.gain.value = 0.0;
 
-      noise.connect(this.screechFilter);
-      this.screechFilter.connect(this.screechGain);
+      screechSrc.connect(this.screechFilter1);
+      screechSrc.connect(this.screechFilter2);
+      this.screechFilter1.connect(this.screechGain);
+      this.screechFilter2.connect(this.screechGain);
       this.screechGain.connect(this.ctx.destination);
-      noise.start();
+      screechSrc.start();
 
       this.started = true;
     } catch {
@@ -117,7 +261,86 @@ class TougeAudio {
     }
   }
 
-  update(speedNorm, throttle, driftIntensity, active) {
+  // Turbo BOV flutter + subtle exhaust pop on upshifts or high-RPM throttle lift
+  playShiftBov(intensity = 0.8) {
+    if (!this.started || !this.ctx || !soundEnabled || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBovTime < 0.24) return;
+    this.lastBovTime = now;
+
+    // Rapid 3-pulse flutter ("stututu") + short exhaust crackle
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3200, now);
+    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.17);
+    bp.Q.value = 4.0;
+
+    const gain = this.ctx.createGain();
+    const peak = 0.036 * clamp(intensity, 0.3, 1.0);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.015);
+    gain.gain.linearRampToValueAtTime(peak * 0.25, now + 0.055);
+    gain.gain.linearRampToValueAtTime(peak * 0.72, now + 0.085);
+    gain.gain.linearRampToValueAtTime(peak * 0.18, now + 0.125);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.18);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now, Math.random() * 1.1, 0.19);
+  }
+
+  playImpact(impactSpeed, isCarToCar = true) {
+    if (!this.started || !this.ctx || !soundEnabled) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastImpactTime < 0.11) return;
+    this.lastImpactTime = now;
+
+    const strength = clamp(impactSpeed / 22, 0.18, 1.0);
+
+    // Crisp mid-band body knock (high-passed so it never booms)
+    const knockOsc = this.ctx.createOscillator();
+    const knockGain = this.ctx.createGain();
+    const knockHp = this.ctx.createBiquadFilter();
+    knockHp.type = 'highpass';
+    knockHp.frequency.value = 175;
+
+    knockOsc.type = 'triangle';
+    knockOsc.frequency.setValueAtTime(isCarToCar ? 330 : 280, now);
+    knockOsc.frequency.exponentialRampToValueAtTime(140, now + 0.085);
+
+    knockGain.gain.setValueAtTime(0.085 * strength, now);
+    knockGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
+
+    knockOsc.connect(knockHp);
+    knockHp.connect(knockGain);
+    knockGain.connect(this.ctx.destination);
+    knockOsc.start(now);
+    knockOsc.stop(now + 0.1);
+
+    // Metallic crunch / bumper spark scrape burst
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = isCarToCar ? 1150 : 1750;
+      bp.Q.value = 1.9;
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.095 * strength, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now, Math.random() * 1.2, 0.13);
+    }
+  }
+
+  update(rpmNorm, gear, speedNorm, throttle, driftIntensity, boostActive, active) {
     if (!this.started || !this.ctx) return;
     if (this.ctx.state === 'suspended' && active && soundEnabled) {
       this.ctx.resume().catch(() => {});
@@ -125,17 +348,56 @@ class TougeAudio {
     const now = this.ctx.currentTime;
     if (!active || !soundEnabled) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+      this.windGain.gain.setTargetAtTime(0, now, 0.08);
+      this.nosGain.gain.setTargetAtTime(0, now, 0.06);
       this.screechGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
-    const baseFreq = 58 + speedNorm * 145 + (throttle ? 16 : 0);
-    this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.06);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.06);
-    this.engineGain.gain.setTargetAtTime(0.032 + speedNorm * 0.03, now, 0.08);
 
-    const screechVol = Math.min(0.055, driftIntensity * 0.05);
-    this.screechFilter.frequency.setTargetAtTime(1150 + driftIntensity * 550, now, 0.06);
-    this.screechGain.gain.setTargetAtTime(screechVol, now, 0.05);
+    // Trigger shift dip + turbo BOV flutter on upshift or high-RPM throttle lift
+    if (gear > this.lastGear && speedNorm > 0.12) {
+      this.shiftCutUntil = now + 0.075;
+      this.playShiftBov(0.85);
+    } else if (this.wasThrottle && !throttle && rpmNorm > 0.62 && speedNorm > 0.28) {
+      this.playShiftBov(0.65);
+    }
+    this.lastGear = gear;
+    this.wasThrottle = throttle;
+
+    const inShiftCut = now < this.shiftCutUntil;
+    const boostPitch = boostActive ? 1.12 : 1.0;
+
+    // Warm 4-cylinder firing frequency with subtle detuned twin-saw chorus
+    const baseFreq = (76 + rpmNorm * 168 + speedNorm * 16 + (throttle ? 8 : 0)) * boostPitch;
+    this.oscA.frequency.setTargetAtTime(baseFreq, now, 0.04);
+    this.oscB.frequency.setTargetAtTime(baseFreq * 1.0055, now, 0.04);
+    this.oscHarm.frequency.setTargetAtTime(baseFreq * 2.0, now, 0.04);
+
+    // Dynamic formants & air-intake grit breathe with throttle and RPM
+    this.formant1.frequency.setTargetAtTime(480 + rpmNorm * 420, now, 0.06);
+    this.formant2.frequency.setTargetAtTime(1250 + rpmNorm * 950, now, 0.06);
+    this.engineLowpass.frequency.setTargetAtTime((throttle ? 2100 : 1350) + rpmNorm * 1450, now, 0.055);
+    this.intakeNoiseGain.gain.setTargetAtTime(throttle ? 0.14 + rpmNorm * 0.2 : 0.07, now, 0.05);
+
+    const engVol = inShiftCut
+      ? 0.008
+      : 0.022 + rpmNorm * 0.024 + (throttle ? 0.011 : 0) + (boostActive ? 0.008 : 0);
+    this.engineGain.gain.setTargetAtTime(engVol, now, 0.045);
+
+    // Speed-proportional road/wind rush
+    const windVol = clamp(speedNorm * speedNorm * 0.036, 0, 0.036);
+    this.windFilter.frequency.setTargetAtTime(420 + speedNorm * 780, now, 0.08);
+    this.windGain.gain.setTargetAtTime(windVol, now, 0.08);
+
+    // Nitrous / boost turbo spool jet
+    this.nosFilter.frequency.setTargetAtTime(1950 + rpmNorm * 1250, now, 0.05);
+    this.nosGain.gain.setTargetAtTime(boostActive ? 0.048 : 0.0, now, 0.06);
+
+    // Dual-band wet-asphalt tire screech
+    const screechVol = Math.min(0.034, driftIntensity * 0.032);
+    this.screechFilter1.frequency.setTargetAtTime(1240 + driftIntensity * 420, now, 0.05);
+    this.screechFilter2.frequency.setTargetAtTime(1980 + driftIntensity * 620, now, 0.05);
+    this.screechGain.gain.setTargetAtTime(screechVol, now, 0.045);
   }
 }
 
@@ -290,44 +552,85 @@ class TougeTrack {
   }
 }
 
-// ---- Procedural Textures ----
+// ---- Procedural Textures & NFS Reflection Map ----
 function createAsphaltTexture() {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
 
-  // Dark mountain asphalt base
-  ctx.fillStyle = '#20242d';
+  // Deep rain-wet midnight asphalt base
+  ctx.fillStyle = '#151923';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Fine asphalt grain
-  for (let i = 0; i < 6500; i++) {
-    const shade = 25 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
+  // Subtle dark wet-sheen tire tracks & damp patches
+  const trackGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  trackGrad.addColorStop(0.0, 'rgba(10,14,22,0.55)');
+  trackGrad.addColorStop(0.24, 'rgba(30,42,64,0.22)');
+  trackGrad.addColorStop(0.5, 'rgba(12,16,26,0.45)');
+  trackGrad.addColorStop(0.76, 'rgba(30,42,64,0.22)');
+  trackGrad.addColorStop(1.0, 'rgba(10,14,22,0.55)');
+  ctx.fillStyle = trackGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine asphalt aggregate grain
+  for (let i = 0; i < 7500; i++) {
+    const shade = 18 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 9})`;
     ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
   }
 
   // Drainage gutter strips on far edges (classic Initial D gutter!)
-  ctx.fillStyle = '#363c48';
+  ctx.fillStyle = '#2d3444';
   ctx.fillRect(0, 0, 22, 512);
   ctx.fillRect(490, 0, 22, 512);
 
-  // Crisp white outer road lines
-  ctx.fillStyle = '#e5ebf5';
+  // Crisp bright white reflective outer road lines
+  ctx.fillStyle = '#eef4ff';
   ctx.fillRect(28, 0, 10, 512);
   ctx.fillRect(474, 0, 10, 512);
 
-  // Dashed amber-yellow touge center line
-  ctx.fillStyle = '#f2b824';
+  // Glowing amber-gold dashed touge center line
+  ctx.fillStyle = '#ffbe26';
   for (let y = 16; y < 512; y += 96) {
     ctx.fillRect(251, y, 10, 54);
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 8;
+  return tex;
+}
+
+function createAsphaltRoughnessTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  // Base wet sheen roughness (~0.48) with slick glossy puddle patches (~0.14)
+  ctx.fillStyle = 'rgb(128,128,128)';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 24; i++) {
+    const px = 28 + Math.random() * 200;
+    const py = Math.random() * 256;
+    const rx = 16 + Math.random() * 44;
+    const ry = 22 + Math.random() * 58;
+    const grad = ctx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+    grad.addColorStop(0.0, 'rgba(34,34,34,0.85)');
+    grad.addColorStop(0.6, 'rgba(60,60,60,0.45)');
+    grad.addColorStop(1.0, 'rgba(128,128,128,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   return tex;
 }
 
@@ -337,26 +640,40 @@ function createBannerTexture() {
   c.height = 192;
   const ctx = c.getContext('2d');
 
-  ctx.fillStyle = '#111624';
+  const bg = ctx.createLinearGradient(0, 0, 1024, 0);
+  bg.addColorStop(0, '#090e1d');
+  bg.addColorStop(0.5, '#131d38');
+  bg.addColorStop(1, '#090e1d');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 1024, 192);
+
+  // Neon cyan & amber accent bars
+  ctx.fillStyle = '#38e8ff';
+  ctx.fillRect(0, 24, 1024, 5);
+  ctx.fillStyle = '#ffae00';
+  ctx.fillRect(0, 163, 1024, 5);
 
   // Checkered strips top & bottom
   const sq = 24;
   for (let x = 0; x < 1024; x += sq) {
     const even = (x / sq) % 2 === 0;
-    ctx.fillStyle = even ? '#ffffff' : '#111624';
+    ctx.fillStyle = even ? '#ffffff' : '#090e1d';
     ctx.fillRect(x, 0, sq, sq);
-    ctx.fillStyle = even ? '#111624' : '#ffffff';
+    ctx.fillStyle = even ? '#090e1d' : '#ffffff';
     ctx.fillRect(x, 192 - sq, sq, sq);
   }
 
-  ctx.fillStyle = '#49e3ff';
-  ctx.font = 'italic 900 72px sans-serif';
+  ctx.shadowColor = '#38e8ff';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'italic 900 68px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('MT. AKINA  •  TOUGE DRIFT', 512, 98);
+  ctx.fillText('MT. AKINA  •  MIDNIGHT TOUGE', 512, 98);
 
-  return new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function createChevronTexture() {
@@ -364,53 +681,171 @@ function createChevronTexture() {
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#151822';
+  ctx.fillStyle = '#090e1c';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = '#ffae00';
+
+  // Glowing NFS neon barrier frame + bright chevron
+  ctx.strokeStyle = '#38e8ff';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 118, 118);
+
+  ctx.shadowColor = '#ffae00';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = '#ffbe1a';
   ctx.lineWidth = 18;
   ctx.beginPath();
-  ctx.moveTo(34, 22);
+  ctx.moveTo(32, 22);
   ctx.lineTo(88, 64);
-  ctx.lineTo(34, 106);
+  ctx.lineTo(32, 106);
   ctx.stroke();
-  return new THREE.CanvasTexture(c);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLampHaloTexture(innerRgba, midRgba) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0.0, innerRgba);
+  grad.addColorStop(0.32, midRgba);
+  grad.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSkyDomeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  // Deep NFS Carbon midnight sky -> electric blue twilight -> subtle warm city horizon glow
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#030611');
+  grad.addColorStop(0.38, '#081228');
+  grad.addColorStop(0.62, '#132145');
+  grad.addColorStop(0.76, '#26254a');
+  grad.addColorStop(0.84, '#362742');
+  grad.addColorStop(1.0, '#070a14');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle cyan & sodium horizon clouds
+  for (let i = 0; i < 18; i++) {
+    const x = Math.random() * 512;
+    const y = 148 + Math.random() * 44;
+    const rx = 40 + Math.random() * 90;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, rx);
+    const col = i % 2 === 0 ? 'rgba(56, 200, 255, 0.10)' : 'rgba(255, 166, 76, 0.11)';
+    g.addColorStop(0, col);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - rx, y - 24, rx * 2, 48);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Procedural midnight reflection map so clearcoat cars & wet asphalt gleam with streetlights
+function createNightEnvMap(renderer) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#09142c');
+  grad.addColorStop(0.42, '#1d3c72');
+  grad.addColorStop(0.51, '#6ad4ff');
+  grad.addColorStop(0.57, '#2b4776');
+  grad.addColorStop(0.72, '#111828');
+  grad.addColorStop(1.0, '#060912');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Crisp overhead streetlamp & moonlight specular reflection strips across upper hemisphere
+  ctx.fillStyle = 'rgba(225, 240, 255, 0.92)';
+  for (let x = 28; x < 512; x += 64) {
+    ctx.fillRect(x, 62, 18, 7);
+    ctx.fillRect(x + 26, 94, 22, 4);
+  }
+  ctx.fillStyle = 'rgba(110, 228, 255, 0.78)';
+  for (let x = 12; x < 512; x += 96) {
+    ctx.fillRect(x, 118, 30, 4);
+  }
+
+  const equirect = new THREE.CanvasTexture(c);
+  equirect.mapping = THREE.EquirectangularReflectionMapping;
+  equirect.colorSpace = THREE.SRGBColorSpace;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromEquirectangular(equirect).texture;
+  equirect.dispose();
+  pmrem.dispose();
+  return envTex;
 }
 
 // ---- 3D Environment Builder ----
 function buildEnvironment(scene, track) {
-  // Twilight-midnight mountain sky & fog
-  scene.background = new THREE.Color(0x090e1c);
-  scene.fog = new THREE.FogExp2(0x090e1c, 0.0026);
+  // Deep NFS midnight fog + glowing twilight canyon sky dome
+  scene.background = new THREE.Color(0x060b18);
+  scene.fog = new THREE.FogExp2(0x080f22, 0.0022);
 
-  // Lights
-  const hemi = new THREE.HemisphereLight(0x6d8fd6, 0x18211c, 1.05);
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(950, 28, 20),
+    new THREE.MeshBasicMaterial({ map: createSkyDomeTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
+  );
+  scene.add(skyDome);
+
+  // Lights: cool moonlit fill + crisp key + warm sodium rim + subtle neon accent
+  const hemi = new THREE.HemisphereLight(0x7aa4f0, 0x162028, 1.15);
   scene.add(hemi);
 
-  const moonLight = new THREE.DirectionalLight(0xcfe0ff, 1.15);
+  const moonLight = new THREE.DirectionalLight(0xd8e8ff, 1.25);
   moonLight.position.set(160, 220, -120);
   scene.add(moonLight);
 
   // Secondary warm mountain sodium rim light so dark bodies (like R32 Black Pearl) catch crisp highlights
-  const sodiumRimLight = new THREE.DirectionalLight(0xffd296, 0.55);
+  const sodiumRimLight = new THREE.DirectionalLight(0xffcb88, 0.72);
   sodiumRimLight.position.set(-140, 110, 180);
   scene.add(sodiumRimLight);
 
-  // Moon & Stars
+  // Moon & halo + Stars
   const moonMesh = new THREE.Mesh(
     new THREE.SphereGeometry(22, 20, 20),
-    new THREE.MeshBasicMaterial({ color: 0xeaf2ff, fog: false })
+    new THREE.MeshBasicMaterial({ color: 0xf2f7ff, fog: false })
   );
   moonMesh.position.set(360, 320, -280);
   scene.add(moonMesh);
 
+  const moonHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: createLampHaloTexture('rgba(200,232,255,0.55)', 'rgba(90,165,255,0.18)'),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  moonHalo.position.set(360, 320, -280);
+  moonHalo.scale.set(150, 150, 1);
+  scene.add(moonHalo);
+
   const starPos = [];
-  for (let i = 0; i < 700; i++) {
+  for (let i = 0; i < 750; i++) {
     const theta = Math.random() * Math.PI * 2;
-    const phi = Math.random() * Math.PI * 0.42;
-    const r = 680;
+    const phi = Math.random() * Math.PI * 0.44;
+    const r = 740;
     starPos.push(
       r * Math.cos(theta) * Math.cos(phi),
-      110 + r * Math.sin(phi),
+      115 + r * Math.sin(phi),
       r * Math.sin(theta) * Math.cos(phi)
     );
   }
@@ -418,14 +853,39 @@ function buildEnvironment(scene, track) {
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
   const stars = new THREE.Points(
     starGeo,
-    new THREE.PointsMaterial({ color: 0xdbe7ff, size: 1.8, fog: false })
+    new THREE.PointsMaterial({ color: 0xdbe9ff, size: 1.9, fog: false })
   );
   scene.add(stars);
+
+  // Distant Palmont/Gunma valley city lights twinkling below Mt. Akina canyon!
+  const cityPos = [];
+  const cityCols = [];
+  const palette = [
+    new THREE.Color(0xffbd59),
+    new THREE.Color(0x52dcff),
+    new THREE.Color(0xff6b8b),
+    new THREE.Color(0xffe6b3),
+  ];
+  for (let i = 0; i < 650; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 340 + Math.random() * 480;
+    cityPos.push(Math.cos(angle) * dist, -31 + Math.random() * 3.5, 240 + Math.sin(angle) * dist);
+    const col = palette[i % palette.length];
+    cityCols.push(col.r, col.g, col.b);
+  }
+  const cityGeo = new THREE.BufferGeometry();
+  cityGeo.setAttribute('position', new THREE.Float32BufferAttribute(cityPos, 3));
+  cityGeo.setAttribute('color', new THREE.Float32BufferAttribute(cityCols, 3));
+  const cityLights = new THREE.Points(
+    cityGeo,
+    new THREE.PointsMaterial({ size: 4.5, vertexColors: true, transparent: true, opacity: 0.85, fog: false })
+  );
+  scene.add(cityLights);
 
   // Base dark valley ground below the mountain pass
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(2400, 2400),
-    new THREE.MeshLambertMaterial({ color: 0x0d1613 })
+    new THREE.MeshLambertMaterial({ color: 0x091114 })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, -34, 240);
@@ -504,8 +964,10 @@ function buildEnvironment(scene, track) {
     roadGeo,
     new THREE.MeshStandardMaterial({
       map: createAsphaltTexture(),
-      roughness: 0.88,
-      metalness: 0.06,
+      roughnessMap: createAsphaltRoughnessTexture(),
+      roughness: 0.44,
+      metalness: 0.24,
+      envMapIntensity: 1.15,
     })
   );
   scene.add(roadMesh);
@@ -516,15 +978,16 @@ function buildEnvironment(scene, track) {
   bankGeo.computeVertexNormals();
   const bankMesh = new THREE.Mesh(
     bankGeo,
-    new THREE.MeshLambertMaterial({ color: 0x16241d, side: THREE.DoubleSide })
+    new THREE.MeshLambertMaterial({ color: 0x101d1c, side: THREE.DoubleSide })
   );
   scene.add(bankMesh);
 
   // Guardrails (continuous steel beams + posts)
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0xb7c2d4,
-    metalness: 0.55,
-    roughness: 0.4,
+    color: 0xc8d4e8,
+    metalness: 0.72,
+    roughness: 0.26,
+    envMapIntensity: 1.2,
   });
   const postMat = new THREE.MeshLambertMaterial({ color: 0x6f7b8f });
   const postGeo = new THREE.BoxGeometry(0.22, 1.0, 0.22);
@@ -535,25 +998,40 @@ function buildEnvironment(scene, track) {
     scene.add(tube);
   }
 
-  // Posts, Apex Curbs, Hairpin Chevron Signs, Streetlights, and Pine Trees
+  // Posts, Apex Curbs, Hairpin Neon Chevron Signs, Streetlights with Halos & Road Pools, and Pine Trees
   const postPositions = [];
-  const curbRedMat = new THREE.MeshBasicMaterial({ color: 0xe63946 });
-  const curbWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f5ff });
+  const curbRedMat = new THREE.MeshBasicMaterial({ color: 0xff2e4c });
+  const curbWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const curbGeo = new THREE.BoxGeometry(0.95, 0.18, 3.6);
 
   const chevronTex = createChevronTexture();
   const chevronMat = new THREE.MeshBasicMaterial({ map: chevronTex });
-  const chevronGeo = new THREE.BoxGeometry(2.0, 1.4, 0.18);
+  const chevronGeo = new THREE.BoxGeometry(2.2, 1.5, 0.18);
 
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 7.5, 6);
-  const poleMat = new THREE.MeshLambertMaterial({ color: 0x4b5568 });
-  const lampHeadGeo = new THREE.SphereGeometry(0.38, 8, 8);
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffd07a });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x455066, metalness: 0.6, roughness: 0.35 });
+  const armGeo = new THREE.BoxGeometry(2.1, 0.14, 0.14);
+  const lampHeadGeo = new THREE.SphereGeometry(0.36, 8, 8);
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe09c });
+
+  const lampHaloMat = new THREE.SpriteMaterial({
+    map: createLampHaloTexture('rgba(255,222,145,0.85)', 'rgba(255,165,55,0.28)'),
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const roadLampPoolGeo = new THREE.PlaneGeometry(15.5, 15.5);
+  roadLampPoolGeo.rotateX(-Math.PI / 2);
+  const roadLampPoolMat = new THREE.MeshBasicMaterial({
+    map: createLampHaloTexture('rgba(255,214,132,0.34)', 'rgba(255,156,56,0.12)'),
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 
   const treeTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 3.2, 6);
-  const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x3b2a1e });
+  const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x302218 });
   const treeConeGeo = new THREE.ConeGeometry(3.4, 9.5, 7);
-  const treeConeMat = new THREE.MeshLambertMaterial({ color: 0x123222 });
+  const treeConeMat = new THREE.MeshLambertMaterial({ color: 0x0e2a20 });
 
   const treesToPlace = [];
 
@@ -569,12 +1047,9 @@ function buildEnvironment(scene, track) {
       postPositions.push([p.x + r.x * rw, p.y + 0.45, p.z + r.z * rw]);
     }
 
-    // High-curvature hairpin decorations (curbs + glowing outside chevron signs!)
+    // High-curvature hairpin decorations (curbs + glowing neon NFS chevron barriers!)
     const absCurv = Math.abs(p.curvature);
     if (absCurv > 0.014) {
-      // Inner apex curb
-      const side = p.curvature > 0 ? 1 : -1; // curvature > 0 turns left or right depending on cross sign
-      // Compute turn direction from cross(v1, v2): v1x*v2z - v1z*v2x > 0 means turning RIGHT (heading decreases)
       const innerSign = p.curvature > 0 ? 1 : -1;
       const curbMesh = new THREE.Mesh(curbGeo, i % 2 === 0 ? curbRedMat : curbWhiteMat);
       const cw = halfW - 0.55;
@@ -582,22 +1057,19 @@ function buildEnvironment(scene, track) {
       curbMesh.rotation.y = heading;
       scene.add(curbMesh);
 
-      // Outside glowing amber chevron sign every 4 points
       if (i % 4 === 0 && absCurv > 0.02) {
         const outSign = -innerSign;
         const sw = halfW + 1.8;
         const sign = new THREE.Mesh(chevronGeo, chevronMat);
         sign.position.set(p.x + r.x * sw * outSign, p.y + 2.1, p.z + r.z * sw * outSign);
-        sign.rotation.y = heading + (outSign > 0 ? Math.PI : 0);
-        // Face oncoming traffic
         sign.lookAt(p.x - p.tx * 15, p.y + 2.1, p.z - p.tz * 15);
         scene.add(sign);
       }
     }
 
-    // Sodium mountain street lamps along the pass
-    if (i % 14 === 0) {
-      const side = (i / 14) % 2 === 0 ? 1 : -1;
+    // Sodium mountain street lamps with glowing flare halos + wet asphalt light pools
+    if (i % 12 === 0) {
+      const side = (i / 12) % 2 === 0 ? 1 : -1;
       const lw = halfW + 1.4;
       const px = p.x + r.x * lw * side;
       const pz = p.z + r.z * lw * side;
@@ -606,9 +1078,27 @@ function buildEnvironment(scene, track) {
       pole.position.set(px, p.y + 3.7, pz);
       scene.add(pole);
 
+      const bx = p.x + r.x * (halfW - 0.6) * side;
+      const bz = p.z + r.z * (halfW - 0.6) * side;
+
+      const arm = new THREE.Mesh(armGeo, poleMat);
+      arm.position.set((px + bx) * 0.5, p.y + 7.45, (pz + bz) * 0.5);
+      arm.rotation.y = heading;
+      scene.add(arm);
+
       const bulb = new THREE.Mesh(lampHeadGeo, lampMat);
-      bulb.position.set(p.x + r.x * (halfW - 0.5) * side, p.y + 7.4, p.z + r.z * (halfW - 0.5) * side);
+      bulb.position.set(bx, p.y + 7.35, bz);
       scene.add(bulb);
+
+      const halo = new THREE.Sprite(lampHaloMat);
+      halo.position.set(bx, p.y + 7.35, bz);
+      halo.scale.set(5.4, 5.4, 1);
+      scene.add(halo);
+
+      // Warm golden light reflection pool on the wet road beneath each streetlamp
+      const roadPool = new THREE.Mesh(roadLampPoolGeo, roadLampPoolMat);
+      roadPool.position.set(p.x + r.x * (halfW - 3.6) * side, p.y + 0.065, p.z + r.z * (halfW - 3.6) * side);
+      scene.add(roadPool);
     }
 
     // Pine trees flanking the touge
@@ -651,20 +1141,25 @@ function buildEnvironment(scene, track) {
   scene.add(trunkInst);
   scene.add(coneInst);
 
-  // ---- Start / Finish Gantry Arch ----
+  // ---- Start / Finish Neon Gantry Arch ----
   const p0 = pts[0];
-  const r0 = track.getRight(p0);
   const gantry = new THREE.Group();
   gantry.position.set(p0.x, p0.y, p0.z);
   gantry.rotation.y = Math.atan2(p0.tx, p0.tz);
 
   const pillarGeo = new THREE.BoxGeometry(0.9, 9.5, 0.9);
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x3b4458, metalness: 0.5, roughness: 0.4 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x303a4f, metalness: 0.65, roughness: 0.3 });
+  const neonStripMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
   const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
   leftPillar.position.set(-halfW - 0.8, 4.75, 0);
   const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
   rightPillar.position.set(halfW + 0.8, 4.75, 0);
-  gantry.add(leftPillar, rightPillar);
+
+  const leftNeon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 8.8, 0.14), neonStripMat);
+  leftNeon.position.set(-halfW - 0.3, 4.5, 0.42);
+  const rightNeon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 8.8, 0.14), neonStripMat);
+  rightNeon.position.set(halfW + 0.3, 4.5, 0.42);
+  gantry.add(leftPillar, rightPillar, leftNeon, rightNeon);
 
   const banner = new THREE.Mesh(
     new THREE.BoxGeometry(track.roadWidth + 2.5, 2.5, 0.6),
@@ -685,7 +1180,7 @@ function buildEnvironment(scene, track) {
   scene.add(gantry);
 }
 
-// ---- Drift Smoke & Skid Mark Particle Pool ----
+// ---- NFS Visual FX Pool (Drift Smoke, Skid Marks, Metallic Collision Sparks & Taillight Streaks) ----
 class DriftEffects {
   constructor(scene) {
     this.smokePool = [];
@@ -693,7 +1188,7 @@ class DriftEffects {
     const smokeGeo = new THREE.DodecahedronGeometry(0.45, 0);
     for (let i = 0; i < 140; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: 0xdde5f5,
+        color: 0xd4e2f8,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -701,7 +1196,7 @@ class DriftEffects {
       const mesh = new THREE.Mesh(smokeGeo, mat);
       mesh.visible = false;
       scene.add(mesh);
-      this.smokePool.push({ mesh, mat, life: 0, maxLife: 0.65, vx: 0, vy: 0, vz: 0 });
+      this.smokePool.push({ mesh, mat, life: 0, maxLife: 0.68, vx: 0, vy: 0, vz: 0 });
     }
 
     // Skid marks pool (flat dark quads placed right on road)
@@ -710,9 +1205,9 @@ class DriftEffects {
     const skidGeo = new THREE.PlaneGeometry(0.32, 1.35);
     skidGeo.rotateX(-Math.PI / 2);
     const skidMat = new THREE.MeshBasicMaterial({
-      color: 0x090b10,
+      color: 0x06080d,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.56,
       depthWrite: false,
     });
     for (let i = 0; i < 320; i++) {
@@ -720,6 +1215,42 @@ class DriftEffects {
       mesh.visible = false;
       scene.add(mesh);
       this.skidPool.push(mesh);
+    }
+
+    // Metallic collision sparks pool (bright golden-orange embers flying off impacts!)
+    this.sparkPool = [];
+    this.sparkIdx = 0;
+    const sparkGeo = new THREE.BoxGeometry(0.08, 0.08, 0.42);
+    for (let i = 0; i < 90; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xfff0a6 : 0xff9b26,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(sparkGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.sparkPool.push({ mesh, mat, life: 0, maxLife: 0.36, vx: 0, vy: 0, vz: 0 });
+    }
+
+    // NFS crimson taillight motion-streak pool
+    this.streakPool = [];
+    this.streakIdx = 0;
+    const streakGeo = new THREE.BoxGeometry(0.11, 0.08, 1.5);
+    for (let i = 0; i < 96; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff1e3a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(streakGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.streakPool.push({ mesh, mat, life: 0, maxLife: 0.24 });
     }
   }
 
@@ -743,6 +1274,35 @@ class DriftEffects {
     m.visible = true;
   }
 
+  emitSparks(x, y, z, baseVx, baseVz, count = 10) {
+    for (let k = 0; k < count; k++) {
+      const p = this.sparkPool[this.sparkIdx];
+      this.sparkIdx = (this.sparkIdx + 1) % this.sparkPool.length;
+      p.mesh.position.set(x + (Math.random() - 0.5) * 0.4, y + 0.45 + Math.random() * 0.25, z + (Math.random() - 0.5) * 0.4);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * 10;
+      p.vx = baseVx * 0.35 + Math.cos(ang) * spd;
+      p.vy = 2.4 + Math.random() * 4.8;
+      p.vz = baseVz * 0.35 + Math.sin(ang) * spd;
+      p.mesh.rotation.y = Math.atan2(p.vx, p.vz);
+      p.life = 0.22 + Math.random() * 0.2;
+      p.maxLife = p.life;
+      p.mat.opacity = 1;
+      p.mesh.visible = true;
+    }
+  }
+
+  emitTailStreak(x, y, z, heading, intensity = 0.6) {
+    const p = this.streakPool[this.streakIdx];
+    this.streakIdx = (this.streakIdx + 1) % this.streakPool.length;
+    p.mesh.position.set(x, y + 0.72, z);
+    p.mesh.rotation.y = heading;
+    p.mesh.scale.set(1, 1, 0.7 + intensity * 1.1);
+    p.life = p.maxLife;
+    p.mat.opacity = clamp(0.28 + intensity * 0.42, 0.2, 0.75);
+    p.mesh.visible = true;
+  }
+
   update(dt) {
     for (const p of this.smokePool) {
       if (p.life <= 0) continue;
@@ -756,12 +1316,45 @@ class DriftEffects {
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
       p.mesh.scale.setScalar(0.6 + (1 - ratio) * 2.1);
-      p.mat.opacity = ratio * 0.42;
+      p.mat.opacity = ratio * 0.44;
+    }
+
+    for (const p of this.sparkPool) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vy -= 18 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y = Math.max(p.mesh.position.y + p.vy * dt, -30);
+      p.mesh.position.z += p.vz * dt;
+      p.mat.opacity = p.life / p.maxLife;
+    }
+
+    for (const p of this.streakPool) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      const ratio = p.life / p.maxLife;
+      p.mat.opacity = ratio * 0.52;
     }
   }
 
   clearSkids() {
     for (const m of this.skidPool) m.visible = false;
+    for (const p of this.sparkPool) {
+      p.life = 0;
+      p.mesh.visible = false;
+    }
+    for (const p of this.streakPool) {
+      p.life = 0;
+      p.mesh.visible = false;
+    }
   }
 }
 
@@ -783,6 +1376,16 @@ class Racer {
 
     this.visual = createInitialDCar(id, { isPlayer });
     scene.add(this.visual.root);
+
+    // Exact 2D Oriented Bounding Box half-dimensions matching each car's 3D chassis
+    const footprint = {
+      ae86: { halfL: 2.20, halfW: 0.98 },
+      fd3s: { halfL: 2.24, halfW: 1.02 },
+      fc3s: { halfL: 2.24, halfW: 1.00 },
+      r32: { halfL: 2.29, halfW: 1.02 },
+    }[id] || { halfL: 2.22, halfW: 1.00 };
+    this.halfL = footprint.halfL;
+    this.halfW = footprint.halfW;
 
     // Precompute curvature-limited + backward-braking speed profile for AI rivals
     if (!isPlayer) {
@@ -820,7 +1423,10 @@ class Racer {
     this.driftCombo = 0;
     this.totalDriftScore = 0;
     this.driftBoostTimer = 0;
+    this.nos = 50;
+    this.nosActive = false;
     this.smokeTimer = 0;
+    this.tailStreakTimer = 0;
     this.stuckTimer = 0;
 
     // Lap progress tracking
@@ -832,7 +1438,7 @@ class Racer {
     this.finishTime = 0;
 
     // Last controls (for HUD bars & brake lights)
-    this.ctrl = { throttle: 0, brake: 0, steer: 0, drift: false };
+    this.ctrl = { throttle: 0, brake: 0, steer: 0, drift: false, nos: false };
     this.syncMesh(0, 0, 0);
   }
 
@@ -988,18 +1594,29 @@ class Racer {
     let forwardVel = this.vx * fx + this.vz * fz;
     let lateralVel = this.vx * rx + this.vz * rz;
 
-    // 1. Throttle & Brake / Reverse
-    const boostMult = this.driftBoostTimer > 0 ? 1.18 : 1.0;
+    // 1. Throttle, Nitrous (N2O) & Brake / Reverse
+    const wantsNos = this.isPlayer && Boolean(ctrl.nos) && this.nos > 3 && forwardVel > 6 && ctrl.brake < 0.2;
+    this.nosActive = wantsNos;
+    if (this.isPlayer) {
+      if (wantsNos) {
+        this.nos = Math.max(0, this.nos - 28 * dt);
+      } else {
+        this.nos = Math.min(100, this.nos + (this.isDrifting ? 22 : 2.2) * dt);
+      }
+    }
+
+    const boostMult = this.nosActive ? 1.24 : this.driftBoostTimer > 0 ? 1.18 : 1.0;
     if (this.driftBoostTimer > 0) this.driftBoostTimer = Math.max(0, this.driftBoostTimer - dt);
 
     const maxForward = (this.isPlayer ? 60 : 58 * this.skill) * boostMult;
     const accel = (this.isPlayer ? 39 : 38 * this.skill) * boostMult;
     const brakeDecel = 56;
 
-    if (ctrl.throttle > 0) {
+    if (ctrl.throttle > 0 || this.nosActive) {
+      const driveInput = this.nosActive ? 1.0 : ctrl.throttle;
       // Slightly gentler acceleration near top speed
-      const speedFactor = clamp(1 - (forwardVel / maxForward) * 0.55, 0.2, 1.1);
-      forwardVel += ctrl.throttle * accel * speedFactor * dt;
+      const speedFactor = clamp(1 - (forwardVel / maxForward) * 0.55, 0.2, 1.15);
+      forwardVel += driveInput * accel * speedFactor * dt;
     }
 
     if (ctrl.brake > 0) {
@@ -1093,6 +1710,22 @@ class Racer {
       if (vOut > 0) {
         this.vx -= closest.right.x * sign * vOut * 1.08;
         this.vz -= closest.right.z * sign * vOut * 1.08;
+        if (vOut > 2.8) {
+          if (effects && effects.emitSparks) {
+            effects.emitSparks(
+              this.x + closest.right.x * sign * 0.9,
+              this.y,
+              this.z + closest.right.z * sign * 0.9,
+              this.vx,
+              this.vz,
+              this.isPlayer ? 10 : 6
+            );
+          }
+          if (this.isPlayer) {
+            if (typeof audio !== 'undefined') audio.playImpact(vOut, false);
+            if (typeof triggerCameraShake === 'function') triggerCameraShake(clamp(vOut / 28, 0.08, 0.42));
+          }
+        }
       }
 
       // Frame-rate-independent guardrail scrub (no sticky velcro damping)
@@ -1113,7 +1746,7 @@ class Racer {
       }
     }
 
-    // 4. Slip Angle, Drift Scoring & Visual Effects
+    // 4. Slip Angle, Drift Scoring & NFS Visual Effects
     const slipRad = this.speed > 5 ? Math.atan2(Math.abs(newLateral), Math.max(2, Math.abs(newForward))) : 0;
     this.slipAngleDeg = THREE.MathUtils.radToDeg(slipRad);
 
@@ -1143,10 +1776,25 @@ class Racer {
     } else if (wasDrifting && this.driftCombo > 0) {
       // Bank combo & grant satisfying mini drift-exit boost!
       if (this.driftCombo > 80) {
-        this.totalDriftScore += Math.floor(this.driftCombo);
+        const mult = this.driftCombo > 2600 ? 4 : this.driftCombo > 1400 ? 3 : this.driftCombo > 600 ? 2 : 1;
+        this.totalDriftScore += Math.floor(this.driftCombo * mult);
         this.driftBoostTimer = this.isPlayer ? 0.78 : 0.45;
       }
       this.driftCombo = 0;
+    }
+
+    // Crimson NFS taillight motion streaks during high speed, braking, drifting, or Nitrous!
+    if (effects && effects.emitTailStreak && (this.speed > 34 || this.isDrifting || this.nosActive || ctrl.brake > 0.2)) {
+      this.tailStreakTimer -= dt;
+      if (this.tailStreakTimer <= 0) {
+        this.tailStreakTimer = this.nosActive ? 0.022 : 0.038;
+        const tailZOff = this.halfL || 2.15;
+        const tailX = this.x - nfx * tailZOff;
+        const tailZ = this.z - nfz * tailZOff;
+        const intensity = clamp((this.speed / 60) * (this.nosActive || ctrl.brake > 0.2 ? 1.25 : 0.75), 0.25, 1.15);
+        effects.emitTailStreak(tailX - nrx * 0.62, this.y, tailZ - nrz * 0.62, this.heading, intensity);
+        effects.emitTailStreak(tailX + nrx * 0.62, this.y, tailZ + nrz * 0.62, this.heading, intensity);
+      }
     }
 
     // 5. Lap & Progress Accounting
@@ -1184,7 +1832,7 @@ class Racer {
 
     // Body roll leans outside the turn during drifts
     const targetRoll = clamp(lateralVel * 0.012 + this.ctrl.steer * 0.04, -0.14, 0.14);
-    const targetPitch = (this.ctrl.brake > 0 ? 0.035 : 0) - (this.ctrl.throttle > 0 ? 0.025 : 0);
+    const targetPitch = (this.ctrl.brake > 0 ? 0.035 : 0) - (this.ctrl.throttle > 0 || this.nosActive ? 0.03 : 0);
     this.visual.tiltGroup.rotation.z = targetRoll;
     this.visual.tiltGroup.rotation.x = targetPitch;
 
@@ -1200,13 +1848,14 @@ class Racer {
       }
     }
 
-    // Drift-exit exhaust afterfire cones
+    // Drift-exit & Nitrous exhaust afterfire cones
     if (this.visual.boostFlames) {
-      const activeFlame = this.driftBoostTimer > 0;
+      const activeFlame = this.driftBoostTimer > 0 || this.nosActive;
       for (const flame of this.visual.boostFlames) {
         flame.visible = activeFlame;
         if (activeFlame) {
-          flame.scale.set(1, 1, 0.78 + Math.random() * 0.48);
+          const zLen = (this.nosActive ? 1.45 : 0.85) + Math.random() * 0.55;
+          flame.scale.set(this.nosActive ? 1.25 : 1, this.nosActive ? 1.25 : 1, zLen);
         }
       }
     }
@@ -1227,6 +1876,20 @@ let lastTimestamp = 0;
 // Smooth camera state
 const camPos = new THREE.Vector3(0, 8, -14);
 const camLook = new THREE.Vector3(0, 1.5, 10);
+let cameraShake = 0;
+
+function triggerCameraShake(amount) {
+  cameraShake = Math.min(0.65, Math.max(cameraShake, amount));
+}
+
+function computeGearRpm(speedMetersPerSec) {
+  const kmh = Math.round(speedMetersPerSec * 3.25);
+  const gear = kmh < 35 ? 1 : kmh < 72 ? 2 : kmh < 112 ? 3 : kmh < 150 ? 4 : 5;
+  const gearMin = [0, 0, 32, 68, 108, 145][gear];
+  const gearMax = [0, 38, 76, 118, 156, 195][gear];
+  const rpmNorm = clamp((kmh - gearMin) / (gearMax - gearMin), 0.12, 1.0);
+  return { kmh, gear, rpmNorm };
+}
 
 async function fetchLeaderboard() {
   try {
@@ -1280,6 +1943,7 @@ function setupInput() {
     if (code === 'KeyA' || code === 'ArrowLeft') keys.left = down;
     if (code === 'KeyD' || code === 'ArrowRight') keys.right = down;
     if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') keys.drift = down;
+    if (code === 'KeyN' || code === 'KeyE') keys.nos = down;
   };
 
   window.addEventListener('keydown', (e) => {
@@ -1311,7 +1975,7 @@ function setupInput() {
 
   window.addEventListener('keyup', (e) => setKey(e.code, false));
   window.addEventListener('blur', () => {
-    keys.throttle = keys.brake = keys.left = keys.right = keys.drift = false;
+    keys.throttle = keys.brake = keys.left = keys.right = keys.drift = keys.nos = false;
   });
 
   START_BTN.addEventListener('click', startRace);
@@ -1340,37 +2004,172 @@ function startRace() {
   HUD.classList.remove('hidden');
 }
 
-function resolveCarCollisions() {
-  const minDist = 2.65;
-  for (let i = 0; i < racers.length; i++) {
-    for (let j = i + 1; j < racers.length; j++) {
-      const a = racers[i];
-      const b = racers[j];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const d = Math.hypot(dx, dz);
-      if (d > 0.001 && d < minDist) {
-        const nx = dx / d;
-        const nz = dz / d;
-        const overlap = (minDist - d) * 0.5;
-        a.x -= nx * overlap;
-        a.z -= nz * overlap;
-        b.x += nx * overlap;
-        b.z += nz * overlap;
+// Exact 2D Oriented Bounding Box (OBB) SAT test between two cars
+function testCarOBB(a, b) {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  // Fast broadphase rejection (max diagonal sum < 5.6m)
+  if (dx * dx + dz * dz > 32.0) return null;
 
-        // Gentle elastic bump
-        const rvx = b.vx - a.vx;
-        const rvz = b.vz - a.vz;
-        const rel = rvx * nx + rvz * nz;
-        if (rel < 0) {
-          const imp = -rel * 0.45;
-          a.vx -= nx * imp;
-          a.vz -= nz * imp;
-          b.vx += nx * imp;
-          b.vz += nz * imp;
+  const afx = Math.sin(a.heading);
+  const afz = Math.cos(a.heading);
+  const arx = -afz;
+  const arz = afx;
+
+  const bfx = Math.sin(b.heading);
+  const bfz = Math.cos(b.heading);
+  const brx = -bfz;
+  const brz = bfx;
+
+  const axes = [
+    [afx, afz],
+    [arx, arz],
+    [bfx, bfz],
+    [brx, brz],
+  ];
+
+  let minOverlap = Infinity;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  for (let k = 0; k < 4; k++) {
+    const ax = axes[k][0];
+    const az = axes[k][1];
+    const dist = Math.abs(dx * ax + dz * az);
+    const extA = a.halfL * Math.abs(afx * ax + afz * az) + a.halfW * Math.abs(arx * ax + arz * az);
+    const extB = b.halfL * Math.abs(bfx * ax + bfz * az) + b.halfW * Math.abs(brx * ax + brz * az);
+    const overlap = extA + extB - dist;
+    if (overlap <= 0) return null;
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      bestNx = ax;
+      bestNz = az;
+    }
+  }
+
+  // Ensure normal points from a -> b
+  if (dx * bestNx + dz * bestNz < 0) {
+    bestNx = -bestNx;
+    bestNz = -bestNz;
+  }
+
+  return { nx: bestNx, nz: bestNz, overlap: minOverlap };
+}
+
+function clampCarInsideGuardrails(car) {
+  const closest = track.findClosest(car.x, car.z, car.trackIndex);
+  car.y = closest.y;
+  const maxLat = track.halfWidth - 1.25;
+  if (Math.abs(closest.lateral) > maxLat) {
+    const sign = Math.sign(closest.lateral);
+    const excess = Math.abs(closest.lateral) - maxLat;
+    car.x -= closest.right.x * sign * excess;
+    car.z -= closest.right.z * sign * excess;
+    const vOut = car.vx * closest.right.x * sign + car.vz * closest.right.z * sign;
+    if (vOut > 0) {
+      car.vx -= closest.right.x * sign * vOut * 1.05;
+      car.vz -= closest.right.z * sign * vOut * 1.05;
+    }
+  }
+}
+
+function resolveCarCollisions() {
+  const touched = new Set();
+
+  // 2 solver iterations ensure solid separation with zero bumper interpenetration
+  for (let iter = 0; iter < 2; iter++) {
+    let anyHit = false;
+    for (let i = 0; i < racers.length; i++) {
+      for (let j = i + 1; j < racers.length; j++) {
+        const a = racers[i];
+        const b = racers[j];
+        const hit = testCarOBB(a, b);
+        if (!hit) continue;
+
+        anyHit = true;
+        touched.add(a);
+        touched.add(b);
+
+        const { nx, nz, overlap } = hit;
+
+        // Immediate solid positional separation (slight 1% slop prevents visual clipping)
+        const push = overlap * 0.505;
+        a.x -= nx * push;
+        a.z -= nz * push;
+        b.x += nx * push;
+        b.z += nz * push;
+
+        // Impulse response only on the first contact pass
+        if (iter === 0) {
+          const rvx = b.vx - a.vx;
+          const rvz = b.vz - a.vz;
+          const relVn = rvx * nx + rvz * nz;
+
+          if (relVn < 0) {
+            const impactSpeed = -relVn;
+            const restitution = 0.34;
+            const imp = -(1 + restitution) * relVn * 0.5;
+            a.vx -= nx * imp;
+            a.vz -= nz * imp;
+            b.vx += nx * imp;
+            b.vz += nz * imp;
+
+            // Mild tangential rub friction for realistic door-to-door scrapes
+            const tx = -nz;
+            const tz = nx;
+            const relVt = rvx * tx + rvz * tz;
+            const fric = relVt * 0.12;
+            a.vx += tx * fric;
+            a.vz += tz * fric;
+            b.vx -= tx * fric;
+            b.vz -= tz * fric;
+
+            // Subtle yaw deflection on off-center / quarter-panel taps
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const aFwd = dx * Math.sin(a.heading) + dz * Math.cos(a.heading);
+            const aSide = dx * -Math.cos(a.heading) + dz * Math.sin(a.heading);
+            const yawBump = clamp((aFwd * (nx * -Math.cos(a.heading) + nz * Math.sin(a.heading)) - aSide * (nx * Math.sin(a.heading) + nz * Math.cos(a.heading))) * impactSpeed * 0.015, -0.85, 0.85);
+            a.angularVel = clamp(a.angularVel - yawBump, -2.8, 2.8);
+            b.angularVel = clamp(b.angularVel + yawBump * 0.8, -2.8, 2.8);
+
+            a.speed = Math.hypot(a.vx, a.vz);
+            b.speed = Math.hypot(b.vx, b.vz);
+
+            if (impactSpeed > 2.2 && typeof effects !== 'undefined' && effects && effects.emitSparks) {
+              effects.emitSparks(
+                (a.x + b.x) * 0.5,
+                (a.y + b.y) * 0.5,
+                (a.z + b.z) * 0.5,
+                (a.vx + b.vx) * 0.5,
+                (a.vz + b.vz) * 0.5,
+                14
+              );
+            }
+
+            if (a.isPlayer || b.isPlayer) {
+              if (impactSpeed > 1.8) {
+                audio.playImpact(impactSpeed, true);
+                triggerCameraShake(clamp(impactSpeed / 22, 0.1, 0.55));
+              }
+              const pCar = a.isPlayer ? a : b;
+              if (impactSpeed > 9.0 && pCar.driftCombo > 100) {
+                pCar.totalDriftScore += Math.floor(pCar.driftCombo * 0.5);
+                pCar.driftCombo = 0;
+              }
+            }
+          }
         }
       }
     }
+    if (!anyHit) break;
+  }
+
+  // Re-clamp inside guardrails and immediately sync 3D transforms so zero overlap renders
+  for (const car of touched) {
+    clampCarInsideGuardrails(car);
+    car.visual.root.position.set(car.x, car.y, car.z);
+    car.visual.root.rotation.y = car.heading;
   }
 }
 
@@ -1378,17 +2177,28 @@ function updateCamera(dt) {
   if (!player) return;
 
   if (raceState !== 'racing') {
-    // Showcase orbit closer to the AE86 and rivals on the Akina grid
+    // Showcase orbit closer to the AE86 and rivals on the Akina grid (offset right so left menu stays clear!)
     const t = performance.now() * 0.00028;
-    const radius = 9.8;
-    const height = 3.4;
+    const radius = 9.6;
+    const height = 3.2;
     camera.position.set(
       player.x + Math.sin(t) * radius,
       player.y + height,
       player.z + Math.cos(t) * radius
     );
-    camera.lookAt(player.x - 1.2, player.y + 1.0, player.z + 2.8);
+    camera.lookAt(player.x - 1.4, player.y + 0.95, player.z + 2.6);
     return;
+  }
+
+  // Decay collision camera shake smoothly
+  let shakeX = 0;
+  let shakeY = 0;
+  if (cameraShake > 0.005) {
+    shakeX = (Math.random() - 0.5) * cameraShake * 0.9;
+    shakeY = (Math.random() - 0.5) * cameraShake * 0.65;
+    cameraShake *= Math.exp(-12 * dt);
+  } else {
+    cameraShake = 0;
   }
 
   const fx = Math.sin(player.heading);
@@ -1396,9 +2206,10 @@ function updateCamera(dt) {
 
   if (cameraMode === 2) {
     // Hood / bumper view
-    camera.position.set(player.x + fx * 1.1, player.y + 1.55, player.z + fz * 1.1);
+    camera.position.set(player.x + fx * 1.1 + shakeX * 0.4, player.y + 1.55 + shakeY * 0.4, player.z + fz * 1.1);
     camera.lookAt(player.x + fx * 26, player.y + 1.1, player.z + fz * 26);
-    camera.fov += (70 - camera.fov) * clamp(6 * dt, 0, 1);
+    const hoodFov = 70 + (player.nosActive ? 9 : 0);
+    camera.fov += (hoodFov - camera.fov) * clamp(6 * dt, 0, 1);
     camera.updateProjectionMatrix();
     return;
   }
@@ -1416,7 +2227,7 @@ function updateCamera(dt) {
     dirZ /= len;
   }
 
-  const distBack = cameraMode === 1 ? 13.5 : 9.4;
+  const distBack = (cameraMode === 1 ? 13.5 : 9.4) + (player.nosActive ? 0.85 : 0);
   const height = cameraMode === 1 ? 5.6 : 3.9;
 
   const targetCamX = player.x - dirX * distBack;
@@ -1436,12 +2247,12 @@ function updateCamera(dt) {
   camLook.y += (lookTargetY - camLook.y) * clamp(12 * dt, 0, 1);
   camLook.z += (lookTargetZ - camLook.z) * clamp(12 * dt, 0, 1);
 
-  camera.position.copy(camPos);
+  camera.position.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z);
   camera.lookAt(camLook);
 
-  // Subtle speed-sensitive FOV
-  const targetFov = 62 + clamp((player.speed / 58) * 14, 0, 14);
-  camera.fov += (targetFov - camera.fov) * clamp(5 * dt, 0, 1);
+  // Speed-sensitive FOV with dramatic NFS Nitrous surge
+  const targetFov = 62 + clamp((player.speed / 60) * 14, 0, 14) + (player.nosActive ? 10 : 0);
+  camera.fov += (targetFov - camera.fov) * clamp(5.5 * dt, 0, 1);
   camera.updateProjectionMatrix();
 }
 
@@ -1460,7 +2271,17 @@ function drawMinimap() {
   const mapX = (x) => ox + (x - minX) * scale;
   const mapY = (z) => h - (oz + (z - minZ) * scale);
 
-  // Draw winding Akina track outline
+  // Subtle radar crosshairs
+  ctx.strokeStyle = 'rgba(56, 224, 255, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, 6);
+  ctx.lineTo(w * 0.5, h - 6);
+  ctx.moveTo(6, h * 0.5);
+  ctx.lineTo(w - 6, h * 0.5);
+  ctx.stroke();
+
+  // Draw winding Akina track outline with NFS neon glow
   ctx.beginPath();
   track.points.forEach((p, idx) => {
     const px = mapX(p.x);
@@ -1469,37 +2290,178 @@ function drawMinimap() {
     else ctx.lineTo(px, py);
   });
   ctx.closePath();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(56, 224, 255, 0.24)';
+  ctx.lineWidth = 7;
   ctx.stroke();
 
-  ctx.strokeStyle = '#6c82b0';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#38e0ff';
+  ctx.lineWidth = 2.2;
   ctx.stroke();
 
   // Start/finish marker
   const p0 = track.points[0];
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(mapX(p0.x) - 4, mapY(p0.z) - 2, 8, 4);
+  ctx.fillStyle = '#ffae00';
+  ctx.fillRect(mapX(p0.x) - 5, mapY(p0.z) - 2, 10, 4);
 
-  // Draw AI rivals first, then player on top
+  // Draw AI rivals first, then player directional arrow on top
   for (const car of racers) {
     if (car.isPlayer) continue;
     ctx.beginPath();
-    ctx.arc(mapX(car.x), mapY(car.z), 3.6, 0, Math.PI * 2);
+    ctx.arc(mapX(car.x), mapY(car.z), 3.8, 0, Math.PI * 2);
     ctx.fillStyle = car.color;
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
   if (player) {
+    const px = mapX(player.x);
+    const py = mapY(player.z);
+    // Directional radar chevron pointing in car heading
+    const screenAngle = Math.atan2(Math.sin(player.heading), Math.cos(player.heading));
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(screenAngle);
     ctx.beginPath();
-    ctx.arc(mapX(player.x), mapY(player.z), 5.0, 0, Math.PI * 2);
-    ctx.fillStyle = '#49e3ff';
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fillStyle = '#38e8ff';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// Need for Speed style glowing circular neon tachometer + curved N2O boost ring
+function drawTachometer(rpmNorm, nosPct, nosActive) {
+  if (!TACH_CTX || !TACH_CANVAS) return;
+  const ctx = TACH_CTX;
+  const w = TACH_CANVAS.width;
+  const h = TACH_CANVAS.height;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  ctx.clearRect(0, 0, w, h);
+
+  const startAng = Math.PI * 0.78;
+  const sweep = Math.PI * 1.44;
+  const endAng = startAng + sweep;
+  const rpmAng = startAng + sweep * clamp(rpmNorm, 0.04, 1.0);
+
+  // Outer dial track
+  ctx.beginPath();
+  ctx.arc(cx, cy, 74, startAng, endAng);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.lineWidth = 11;
+  ctx.lineCap = 'butt';
+  ctx.stroke();
+
+  // Redline warning arc (last 22%)
+  ctx.beginPath();
+  ctx.arc(cx, cy, 74, startAng + sweep * 0.78, endAng);
+  ctx.strokeStyle = 'rgba(255, 42, 75, 0.36)';
+  ctx.lineWidth = 11;
+  ctx.stroke();
+
+  // Active glowing RPM sweep
+  const rpmGrad = ctx.createLinearGradient(16, h - 20, w - 16, 20);
+  rpmGrad.addColorStop(0.0, '#1be7ff');
+  rpmGrad.addColorStop(0.65, '#ffbe26');
+  rpmGrad.addColorStop(1.0, '#ff264c');
+  ctx.save();
+  ctx.shadowColor = rpmNorm > 0.84 ? '#ff264c' : '#38e8ff';
+  ctx.shadowBlur = rpmNorm > 0.84 ? 16 : 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 74, startAng, rpmAng);
+  ctx.strokeStyle = rpmGrad;
+  ctx.lineWidth = 11;
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp tick marks (1..9k RPM)
+  for (let i = 0; i <= 9; i++) {
+    const t = i / 9;
+    const a = startAng + sweep * t;
+    const isRed = t >= 0.78;
+    const r0 = 61;
+    const r1 = 68;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.strokeStyle = isRed ? '#ff385c' : 'rgba(220, 238, 255, 0.7)';
+    ctx.lineWidth = 2;
     ctx.stroke();
   }
+
+  // Sweeping glowing needle tip
+  ctx.save();
+  ctx.shadowColor = '#ffffff';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(rpmAng) * 56, cy + Math.sin(rpmAng) * 56);
+  ctx.lineTo(cx + Math.cos(rpmAng) * 81, cy + Math.sin(rpmAng) * 81);
+  ctx.strokeStyle = rpmNorm > 0.86 ? '#ff4466' : '#ffffff';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer curved N2O (Nitrous) arc along the bottom rim
+  const nosStart = Math.PI * 0.70;
+  const nosEnd = Math.PI * 0.30;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 85, nosEnd, nosStart);
+  ctx.strokeStyle = 'rgba(56, 224, 255, 0.14)';
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  if (nosPct > 0.01) {
+    ctx.save();
+    ctx.shadowColor = '#38e8ff';
+    ctx.shadowBlur = nosActive ? 14 : 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 85, nosStart - (nosStart - nosEnd) * clamp(nosPct, 0, 1), nosStart);
+    ctx.strokeStyle = nosActive ? '#b8ffff' : '#38e8ff';
+    ctx.lineWidth = nosActive ? 5.5 : 4.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// Subtle NFS radial motion speed-lines around viewport periphery at high speed / Nitrous
+function drawSpeedLines(speedNorm, nosActive) {
+  if (!SPEED_CTX || !SPEED_CANVAS) return;
+  const w = SPEED_CANVAS.width;
+  const h = SPEED_CANVAS.height;
+  SPEED_CTX.clearRect(0, 0, w, h);
+
+  const intensity = nosActive ? 1.0 : clamp((speedNorm - 0.72) / 0.28, 0, 0.65);
+  if (intensity <= 0.02 || raceState !== 'racing') return;
+
+  const cx = w * 0.5;
+  const cy = h * 0.52;
+  const maxR = Math.hypot(cx, cy);
+  const count = nosActive ? 34 : 18;
+
+  SPEED_CTX.save();
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
+    const inner = maxR * (0.46 + Math.random() * 0.22);
+    const outer = maxR * (0.88 + Math.random() * 0.2);
+    SPEED_CTX.beginPath();
+    SPEED_CTX.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    SPEED_CTX.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+    SPEED_CTX.strokeStyle = nosActive
+      ? `rgba(72, 224, 255, ${(0.12 + Math.random() * 0.2) * intensity})`
+      : `rgba(220, 238, 255, ${(0.08 + Math.random() * 0.14) * intensity})`;
+    SPEED_CTX.lineWidth = nosActive ? 2.2 : 1.5;
+    SPEED_CTX.stroke();
+  }
+  SPEED_CTX.restore();
 }
 
 function updateHUD() {
@@ -1514,23 +2476,24 @@ function updateHUD() {
   HUD_TIME.textContent = formatTime(raceTime);
   HUD_TOTAL_DRIFT.textContent = Math.floor(player.totalDriftScore).toLocaleString();
 
-  // Speedometer (scale internal m/s to arcade touge KM/H, max ~190 km/h)
-  const kmh = Math.round(player.speed * 3.25);
+  // Speedometer, RPM & circular NFS tachometer
+  const { kmh, gear, rpmNorm } = computeGearRpm(player.speed);
   HUD_SPEED.textContent = kmh;
-
-  const gear = kmh < 35 ? 1 : kmh < 72 ? 2 : kmh < 112 ? 3 : kmh < 150 ? 4 : 5;
   HUD_GEAR.textContent = gear;
-  const gearMin = [0, 0, 32, 68, 108, 145][gear];
-  const gearMax = [0, 38, 76, 118, 156, 195][gear];
-  const rpmPct = clamp(((kmh - gearMin) / (gearMax - gearMin)) * 100, 12, 100);
-  HUD_RPM.style.width = `${rpmPct}%`;
+  HUD_RPM.style.width = `${rpmNorm * 100}%`;
 
   BAR_THROTTLE.style.width = `${player.ctrl.throttle * 100}%`;
   BAR_BRAKE.style.width = `${player.ctrl.brake * 100}%`;
   BAR_DRIFT.style.width = player.ctrl.drift || player.isDrifting ? '100%' : '0%';
+  if (BAR_NOS) BAR_NOS.style.width = `${clamp(player.nos, 0, 100)}%`;
+  if (NOS_VIGNETTE) NOS_VIGNETTE.classList.toggle('active', Boolean(player.nosActive));
+
+  drawTachometer(rpmNorm, player.nos / 100, player.nosActive);
 
   if (player.isDrifting || player.driftCombo > 25) {
+    const mult = player.driftCombo > 2600 ? 4 : player.driftCombo > 1400 ? 3 : player.driftCombo > 600 ? 2 : 1;
     DRIFT_BANNER.classList.remove('hidden');
+    if (DRIFT_MULT) DRIFT_MULT.textContent = `x${mult}`;
     DRIFT_COMBO.textContent = `+${Math.floor(player.driftCombo).toLocaleString()}`;
     DRIFT_ANGLE.textContent = `${Math.round(player.slipAngleDeg)}°`;
   } else {
@@ -1541,7 +2504,7 @@ function updateHUD() {
     .map(
       (c, i) =>
         `<div class="standing-row ${c.isPlayer ? 'is-player' : ''}">
-          <span><span class="standing-dot" style="background:${c.isPlayer ? '#49e3ff' : c.color}"></span>${i + 1}. ${escapeHtml(c.name)}</span>
+          <span><span class="standing-dot" style="background:${c.isPlayer ? '#38e8ff' : c.color}"></span>${i + 1}. ${escapeHtml(c.name)}</span>
           <span class="mono">L${Math.min(c.lap, track.totalLaps)}</span>
         </div>`
     )
@@ -1552,11 +2515,12 @@ function updateHUD() {
   // Handle Race Finish
   if (player.finished && raceState === 'racing') {
     raceState = 'finished';
+    if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
     const finalScore = Math.floor(player.totalDriftScore);
     const driverName = DRIVER_INPUT.value.trim() || 'Takumi';
 
     OVERLAY_TITLE.textContent = 'TOUGE COMPLETE!';
-    OVERLAY_SUBTITLE.textContent = `You crossed Mt. Akina in ${ordinal(pos)} place!`;
+    OVERLAY_SUBTITLE.textContent = `You conquered Mt. Akina in ${ordinal(pos)} place!`;
     SUM_POS.textContent = ordinal(pos);
     SUM_TIME.textContent = formatTime(player.finishTime);
     SUM_DRIFT.textContent = finalScore.toLocaleString();
@@ -1580,6 +2544,7 @@ function animate(timestamp) {
       brake: keys.brake ? 1 : 0,
       steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
       drift: keys.drift,
+      nos: keys.nos,
     };
 
     for (const car of racers) {
@@ -1589,10 +2554,15 @@ function animate(timestamp) {
     effects.update(dt);
     updateHUD();
 
+    const { gear, rpmNorm } = computeGearRpm(player.speed);
+    const speedNorm = clamp(player.speed / 60, 0, 1.25);
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
-    audio.update(clamp(player.speed / 60, 0, 1), playerInput.throttle > 0, driftIntensity, true);
+    const boostActive = player.nosActive || player.driftBoostTimer > 0;
+    audio.update(rpmNorm, gear, speedNorm, playerInput.throttle > 0 || player.nosActive, driftIntensity, boostActive, true);
+    drawSpeedLines(speedNorm, player.nosActive);
   } else {
-    audio.update(0, false, 0, false);
+    audio.update(0, 1, 0, false, 0, false, false);
+    drawSpeedLines(0, false);
   }
 
   updateCamera(dt);
@@ -1603,24 +2573,38 @@ async function init() {
   setupInput();
   fetchLeaderboard();
 
-  // Fetch Initial D Mount Akina track spline & rival configs from Python HTTP server
+  const resizeSpeedCanvas = () => {
+    if (!SPEED_CANVAS) return;
+    SPEED_CANVAS.width = window.innerWidth;
+    SPEED_CANVAS.height = window.innerHeight;
+  };
+  resizeSpeedCanvas();
+
+  // Fetch Initial D Mount Akina track spline & rival configs from HTTP server
   const res = await fetch('/api/track');
   const trackData = await res.json();
   track = new TougeTrack(trackData);
 
-  // Setup Three.js Renderer, Scene & Camera
+  // Setup Three.js Renderer (ACES Filmic tone mapping + midnight reflection environment map)
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 1200);
+  camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 1300);
 
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.22;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   CONTAINER.appendChild(renderer.domElement);
+
+  // Glossy clearcoat reflections on all 4 Initial D cars & wet rain-slicked asphalt!
+  scene.environment = createNightEnvMap(renderer);
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    resizeSpeedCanvas();
   });
 
   buildEnvironment(scene, track);
@@ -1662,5 +2646,5 @@ async function init() {
 
 init().catch((err) => {
   console.error('Failed to initialize game:', err);
-  OVERLAY_SUBTITLE.textContent = `Error loading track from Python server: ${err.message}`;
+  OVERLAY_SUBTITLE.textContent = `Error loading track from server: ${err.message}`;
 });
