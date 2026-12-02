@@ -132,6 +132,26 @@ html, body {
   text-shadow: 0 0 14px rgba(56, 232, 255, 0.45);
 }
 
+.grade-pill.downhill {
+  border-left-color: #2ce6ff;
+  border-color: rgba(44, 230, 255, 0.38);
+}
+
+.grade-pill.downhill .value {
+  color: #5ef0ff;
+  text-shadow: 0 0 14px rgba(56, 232, 255, 0.48);
+}
+
+.grade-pill.uphill {
+  border-left-color: #ff7b24;
+  border-color: rgba(255, 123, 36, 0.44);
+}
+
+.grade-pill.uphill .value {
+  color: #ffab4c;
+  text-shadow: 0 0 14px rgba(255, 123, 36, 0.48);
+}
+
 /* Canyon Drift Combo Banner */
 .drift-banner {
   position: absolute;
@@ -806,6 +826,73 @@ kbd {
   box-shadow: 0 0 26px rgba(56, 232, 255, 0.9);
 }
 
+.route-selector {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.route-btn {
+  appearance: none;
+  background: rgba(12, 20, 42, 0.78);
+  border: 1px solid rgba(110, 150, 210, 0.28);
+  border-left: 3px solid rgba(110, 150, 210, 0.45);
+  padding: 9px 11px;
+  color: #c6d7f2;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform: skewX(-8deg);
+  transition: transform 0.12s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.route-btn > * {
+  transform: skewX(8deg);
+}
+
+.route-btn .route-title {
+  font-size: 13px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #eef5ff;
+}
+
+.route-btn .route-meta {
+  font-size: 10px;
+  color: #88a7cf;
+  line-height: 1.25;
+}
+
+.route-btn[data-route="downhill"].active {
+  background: linear-gradient(150deg, rgba(14, 62, 92, 0.88), rgba(8, 24, 46, 0.9));
+  border-color: rgba(56, 232, 255, 0.78);
+  border-left-color: #38e8ff;
+  box-shadow: 0 0 20px rgba(56, 232, 255, 0.28);
+}
+
+.route-btn[data-route="downhill"].active .route-title {
+  color: #66f4ff;
+}
+
+.route-btn[data-route="uphill"].active {
+  background: linear-gradient(150deg, rgba(94, 40, 14, 0.88), rgba(38, 16, 10, 0.9));
+  border-color: rgba(255, 146, 46, 0.82);
+  border-left-color: #ff922e;
+  box-shadow: 0 0 20px rgba(255, 130, 38, 0.28);
+}
+
+.route-btn[data-route="uphill"].active .route-title {
+  color: #ffbd59;
+}
+
+.route-btn:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
 .mobile-controls-hint {
   background: rgba(56, 224, 255, 0.08);
   border: 1px solid rgba(56, 224, 255, 0.25);
@@ -820,6 +907,9 @@ kbd {
 @media (hover: none) and (pointer: coarse), (max-width: 960px) {
   .mobile-actions {
     display: flex;
+    left: auto;
+    right: calc(max(10px, env(safe-area-inset-right)) + 122px);
+    transform: none;
   }
 
   .touch-controls {
@@ -842,20 +932,20 @@ kbd {
     top: max(10px, env(safe-area-inset-top));
     left: max(10px, env(safe-area-inset-left));
     gap: 5px;
-    max-width: 44vw;
+    max-width: 58vw;
   }
 
   .stat-pill {
     padding: 4px 8px;
-    min-width: 60px;
+    min-width: 56px;
   }
 
   .stat-pill .label {
-    font-size: 8px;
+    font-size: 7.5px;
   }
 
   .stat-pill .value {
-    font-size: 16px;
+    font-size: 15px;
   }
 
   .hud-top-right {

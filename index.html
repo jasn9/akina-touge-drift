@@ -21,8 +21,12 @@
         <span id="hud-pos" class="value">1<small>/4</small></span>
       </div>
       <div class="stat-pill">
-        <span class="label">LAP</span>
-        <span id="hud-lap" class="value">1<small>/3</small></span>
+        <span class="label">TO FINISH</span>
+        <span id="hud-lap" class="value mono">2.61<small>KM</small></span>
+      </div>
+      <div class="stat-pill grade-pill downhill" id="hud-grade-pill">
+        <span class="label" id="hud-grade-lbl">GRAVITY ⬇</span>
+        <span id="hud-grade" class="value mono">-6.2<small>%</small></span>
       </div>
       <div class="stat-pill">
         <span class="label">TIME</span>
@@ -55,7 +59,7 @@
     <div class="hud-top-right">
       <div class="minimap-box">
         <canvas id="minimap" width="184" height="184"></canvas>
-        <div class="minimap-label">MT. AKINA • CANYON RADAR</div>
+        <div id="minimap-label" class="minimap-label">MT. AKINA • DOWNHILL</div>
       </div>
       <div id="standings" class="standings-card"></div>
     </div>
@@ -130,10 +134,10 @@
   <!-- Start / Finish Overlay (NFS Underground / Carbon Showcase Layout) -->
   <div id="overlay" class="overlay">
     <div class="modal">
-      <div class="badge">AKINA MIDNIGHT UNDERGROUND • 3D TOUGE</div>
+      <div class="badge">MT. AKINA • 5 CONSECUTIVE HAIRPINS • GRAVITY PHYSICS</div>
       <h1 id="overlay-title">AKINA TOUGE DRIFT</h1>
       <p id="overlay-subtitle" class="subtitle">
-        Wet midnight canyon switchbacks. Drive Takumi's <strong>AE86 Trueno</strong> against Keisuke's RX-7 FD, Ryosuke's RX-7 FC &amp; Nakazato's GT-R R32.
+        Conquer Mt. Akina's 156m mountain pass in Takumi's <strong>AE86 Trueno</strong> against Keisuke's RX-7 FD, Ryosuke's RX-7 FC &amp; Nakazato's GT-R R32.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
@@ -142,6 +146,18 @@
           <div><span class="label">RACE TIME</span><strong id="sum-time" class="mono">00:00.00</strong></div>
           <div><span class="label">DRIFT REP</span><strong id="sum-drift" class="mono">0</strong></div>
         </div>
+      </div>
+
+      <!-- Initial D Downhill / Uphill Touge Course Selector -->
+      <div class="route-selector" role="group" aria-label="Touge Route Direction">
+        <button type="button" id="btn-downhill" class="route-btn active" data-route="downhill">
+          <span class="route-title">⬇ DOWNHILL</span>
+          <span class="route-meta">Summit → Valley • -156m Gravity Surge</span>
+        </button>
+        <button type="button" id="btn-uphill" class="route-btn" data-route="uphill">
+          <span class="route-title">⬆ UPHILL</span>
+          <span class="route-meta">Valley → Summit • +156m Climb Battle</span>
+        </button>
       </div>
 
       <div class="driver-row">
@@ -161,7 +177,7 @@
         Touch Controls: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> Pedals • <strong>DRIFT</strong> Slide • <strong>N2O</strong> Boost
       </div>
 
-      <button id="start-btn" class="start-btn">IGNITE TOUGE RACE</button>
+      <button id="start-btn" class="start-btn">IGNITE DOWNHILL BATTLE</button>
 
       <div class="leaderboard-box">
         <div class="lb-title">AKINA MIDNIGHT LEADERBOARD</div>

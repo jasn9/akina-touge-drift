@@ -13,6 +13,9 @@ const DRIVER_INPUT = document.getElementById('driver-name');
 
 const HUD_POS = document.getElementById('hud-pos');
 const HUD_LAP = document.getElementById('hud-lap');
+const HUD_GRADE_PILL = document.getElementById('hud-grade-pill');
+const HUD_GRADE_LBL = document.getElementById('hud-grade-lbl');
+const HUD_GRADE = document.getElementById('hud-grade');
 const HUD_TIME = document.getElementById('hud-time');
 const HUD_TOTAL_DRIFT = document.getElementById('hud-total-drift');
 const HUD_SPEED = document.getElementById('hud-speed');
@@ -29,6 +32,7 @@ const DRIFT_ANGLE = document.getElementById('drift-angle');
 const STANDINGS_EL = document.getElementById('standings');
 const MINIMAP_CANVAS = document.getElementById('minimap');
 const MINIMAP_CTX = MINIMAP_CANVAS.getContext('2d');
+const MINIMAP_LABEL = document.getElementById('minimap-label');
 const TACH_CANVAS = document.getElementById('tach-canvas');
 const TACH_CTX = TACH_CANVAS ? TACH_CANVAS.getContext('2d') : null;
 const SPEED_CANVAS = document.getElementById('speed-lines');
@@ -41,6 +45,11 @@ const OVERLAY_SUBTITLE = document.getElementById('overlay-subtitle');
 const SUM_POS = document.getElementById('sum-pos');
 const SUM_TIME = document.getElementById('sum-time');
 const SUM_DRIFT = document.getElementById('sum-drift');
+const BTN_DOWNHILL = document.getElementById('btn-downhill');
+const BTN_UPHILL = document.getElementById('btn-uphill');
+
+// Effective gravitational acceleration along Mount Akina slopes (m/s² in game scale)
+const GRAVITY_ACCEL = 58.0;
 
 // ---- Input State ----
 const keys = {
@@ -54,6 +63,7 @@ const keys = {
 
 let cameraMode = 0; // 0: Chase, 1: Wide Drift, 2: Hood
 let soundEnabled = true;
+let routeMode = 'downhill'; // 'downhill' (Summit -> Valley) or 'uphill' (Valley -> Summit)
 
 // ---- Audio Engine (Realistic Waveshaped Combustion + Turbo BOV + Road Rush + Dual-Band Screech + NOS) ----
 class TougeAudio {
@@ -425,36 +435,90 @@ function ordinal(n) {
   return ['1st', '2nd', '3rd', '4th'][n - 1] || `${n}th`;
 }
 
-// ---- Track Helper ----
+// ---- Track Helper (Supports Open-Path Mount Akina Downhill & Uphill + Gravity Grades) ----
 class TougeTrack {
   constructor(data) {
     this.name = data.name;
     this.roadWidth = data.roadWidth;
     this.halfWidth = data.roadWidth * 0.5;
-    this.totalLaps = data.totalLaps || 3;
-    this.totalLength = data.totalLength;
-    this.points = data.points;
+    this.isLoop = data.isLoop !== false;
+    this.totalLaps = this.isLoop ? (data.totalLaps || 3) : 1;
+    this.elevationDrop = data.elevationDrop || 0;
     this.rivals = data.rivals || [];
-    this.n = this.points.length;
+    this.basePoints = data.points;
+    this.direction = 'downhill';
 
-    // Precompute bounds for minimap & segment lengths for speed profiles
+    this.setDirection('downhill');
+  }
+
+  // Switch active racing direction between 'downhill' (Summit -> Valley) and 'uphill' (Valley -> Summit)
+  setDirection(mode = 'downhill') {
+    this.direction = mode === 'uphill' ? 'uphill' : 'downhill';
+    const src = this.basePoints;
+    const n = src.length;
+    this.n = n;
+
+    if (this.direction === 'downhill') {
+      this.points = src.map((p) => ({ ...p }));
+    } else {
+      // Reverse point order, flip tangents & curvature, and recompute cumulative distance from Valley -> Summit
+      const rev = [];
+      let cumDist = 0;
+      for (let i = 0; i < n; i++) {
+        const s = src[n - 1 - i];
+        if (i > 0) {
+          const prev = src[n - i];
+          cumDist += Math.hypot(s.x - prev.x, s.z - prev.z);
+        }
+        rev.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          tx: -s.tx,
+          tz: -s.tz,
+          curvature: -s.curvature,
+          dist: cumDist,
+        });
+      }
+      this.points = rev;
+    }
+
+    // Precompute bounds, segment lengths, and exact slope grades (dy / ds)
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    this.segLengths = new Float32Array(this.n);
-    for (let i = 0; i < this.n; i++) {
+    let minY = Infinity, maxY = -Infinity;
+    this.segLengths = new Float32Array(n);
+    this.grades = new Float32Array(n);
+    let totalLen = 0;
+
+    for (let i = 0; i < n; i++) {
       const p = this.points[i];
-      const next = this.points[(i + 1) % this.n];
-      this.segLengths[i] = Math.hypot(next.x - p.x, next.z - p.z) || 1;
+      const next = this.isLoop ? this.points[(i + 1) % n] : this.points[Math.min(n - 1, i + 1)];
+      const prev = this.isLoop ? this.points[(i - 1 + n) % n] : this.points[Math.max(0, i - 1)];
+      const seg = Math.hypot(next.x - p.x, next.z - p.z);
+      this.segLengths[i] = seg || 1;
+      if (this.isLoop || i < n - 1) totalLen += seg;
+
+      const span = Math.hypot(next.x - prev.x, next.z - prev.z) || 1;
+      this.grades[i] = (next.y - prev.y) / span; // + uphill, - downhill
+
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.z < minZ) minZ = p.z;
       if (p.z > maxZ) maxZ = p.z;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
     }
-    this.bounds = { minX, maxX, minZ, maxZ };
+
+    this.totalLength = totalLen || this.points[n - 1].dist || 1;
+    this.bounds = { minX, maxX, minZ, maxZ, minY, maxY };
   }
 
   getPoint(idx) {
-    const i = ((idx % this.n) + this.n) % this.n;
-    return this.points[i];
+    if (this.isLoop) {
+      const i = ((idx % this.n) + this.n) % this.n;
+      return this.points[i];
+    }
+    return this.points[clamp(idx, 0, this.n - 1)];
   }
 
   // Right vector in Three.js Y-up (Forward x Up = Right)
@@ -462,30 +526,36 @@ class TougeTrack {
     return { x: -p.tz, z: p.tx };
   }
 
-  // Compute curvature-limited + backward-braking target speed profile around the closed loop
+  // Compute curvature-limited + gravity-aware backward-braking target speed profile
   buildSpeedProfile(maxV, aLat, aBrake, maxOmega) {
     const n = this.n;
     const profile = new Float32Array(n);
 
-    // 1. 3-point smoothed curvature cornering limit
+    // 1. 3-point smoothed curvature cornering limit (adjusted slightly for gravity speed potential)
     for (let i = 0; i < n; i++) {
-      const cPrev = Math.abs(this.points[(i - 1 + n) % n].curvature);
+      const cPrev = Math.abs(this.getPoint(i - 1).curvature);
       const cCurr = Math.abs(this.points[i].curvature);
-      const cNext = Math.abs(this.points[(i + 1) % n].curvature);
+      const cNext = Math.abs(this.getPoint(i + 1).curvature);
       const c = (cPrev + cCurr + cNext) / 3;
+      const grade = this.grades[i];
+      const localMaxV = maxV * clamp(1 - grade * 1.15, 0.90, 1.12);
       if (c > 1e-4) {
-        profile[i] = Math.min(maxV, Math.sqrt(aLat / c), maxOmega / c);
+        profile[i] = Math.min(localMaxV, Math.sqrt(aLat / c), maxOmega / c);
       } else {
-        profile[i] = maxV;
+        profile[i] = localMaxV;
       }
     }
 
-    // 2. Two backward braking passes around the closed loop so cars brake smoothly before hairpins
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = n - 1; i >= 0; i--) {
-        const nextIdx = (i + 1) % n;
+    // 2. Gravity-aware backward braking passes (brakes earlier downhill, attacks later uphill!)
+    const passes = this.isLoop ? 2 : 1;
+    for (let pass = 0; pass < passes; pass++) {
+      const startI = this.isLoop ? n - 1 : n - 2;
+      for (let i = startI; i >= 0; i--) {
+        const nextIdx = this.isLoop ? (i + 1) % n : i + 1;
         const vNext = profile[nextIdx];
-        const vMaxPrev = Math.sqrt(vNext * vNext + 2 * aBrake * this.segLengths[i]);
+        const sinSlope = this.grades[i] / Math.hypot(1, this.grades[i]);
+        const effBrake = clamp(aBrake + GRAVITY_ACCEL * sinSlope * 1.15, 16, 62);
+        const vMaxPrev = Math.sqrt(vNext * vNext + 2 * effBrake * this.segLengths[i]);
         if (profile[i] > vMaxPrev) {
           profile[i] = vMaxPrev;
         }
@@ -502,15 +572,30 @@ class TougeTrack {
 
     if (hintIdx >= 0) {
       const window = 26;
-      for (let offset = -window; offset <= window; offset++) {
-        const i = ((hintIdx + offset) % this.n + this.n) % this.n;
-        const p = this.points[i];
-        const dx = x - p.x;
-        const dz = z - p.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < bestDistSq) {
-          bestDistSq = d2;
-          bestIdx = i;
+      if (this.isLoop) {
+        for (let offset = -window; offset <= window; offset++) {
+          const i = ((hintIdx + offset) % this.n + this.n) % this.n;
+          const p = this.points[i];
+          const dx = x - p.x;
+          const dz = z - p.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestIdx = i;
+          }
+        }
+      } else {
+        const lo = Math.max(0, hintIdx - window);
+        const hi = Math.min(this.n - 1, hintIdx + window);
+        for (let i = lo; i <= hi; i++) {
+          const p = this.points[i];
+          const dx = x - p.x;
+          const dz = z - p.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestIdx = i;
+          }
         }
       }
       // Fallback full search if somehow far from hint
@@ -538,29 +623,38 @@ class TougeTrack {
     const along = dx * p.tx + dz * p.tz;
     const prevP = this.getPoint(bestIdx - 1);
     const nextP = this.getPoint(bestIdx + 1);
-    const prevSeg = Math.hypot(p.x - prevP.x, p.z - prevP.z) || 1;
-    const nextSeg = Math.hypot(nextP.x - p.x, nextP.z - p.z) || 1;
+    const prevSeg = Math.hypot(p.x - prevP.x, p.z - prevP.z);
+    const nextSeg = Math.hypot(nextP.x - p.x, nextP.z - p.z);
 
     // Bidirectional C0-continuous elevation interpolation (zero staircase bumps!)
-    let y;
-    if (along >= 0) {
+    let y = p.y;
+    if (along >= 0 && nextSeg > 1e-4) {
       const frac = clamp(along / nextSeg, 0, 1);
       y = p.y + (nextP.y - p.y) * frac;
-    } else {
+    } else if (along < 0 && prevSeg > 1e-4) {
       const frac = clamp(-along / prevSeg, 0, 1);
       y = p.y + (prevP.y - p.y) * frac;
     }
 
-    // Smooth road slope pitch along track tangent (positive dy => nose pitches up => negative rotX)
-    const slopePitch = -Math.atan2(nextP.y - prevP.y, prevSeg + nextSeg);
+    // Exact signed road grade (dy/ds: + uphill, - downhill) & smooth slope pitch
+    const totalSpan = prevSeg + nextSeg || 1;
+    const dy = nextP.y - prevP.y;
+    const grade = dy / totalSpan;
+    const sinSlope = dy / Math.hypot(totalSpan, dy);
+    const slopePitch = -Math.atan2(dy, totalSpan);
+    const distAlong = clamp((p.dist || 0) + along, 0, this.totalLength);
 
     return {
       index: bestIdx,
       point: p,
       right: r,
       lateral,
+      along,
       y,
+      grade,
+      sinSlope,
       slopePitch,
+      distAlong,
       dist: Math.sqrt(bestDistSq),
     };
   }
@@ -648,7 +742,7 @@ function createAsphaltRoughnessTexture() {
   return tex;
 }
 
-function createBannerTexture() {
+function createBannerTexture(label = 'MT. AKINA  •  MIDNIGHT TOUGE') {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 192;
@@ -680,10 +774,10 @@ function createBannerTexture() {
   ctx.shadowColor = '#38e8ff';
   ctx.shadowBlur = 18;
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'italic 900 68px sans-serif';
+  ctx.font = 'italic 900 62px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('MT. AKINA  •  MIDNIGHT TOUGE', 512, 98);
+  ctx.fillText(label, 512, 98);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -807,37 +901,40 @@ function createNightEnvMap(renderer) {
   return envTex;
 }
 
-// ---- 3D Environment Builder ----
+// ---- 3D Environment Builder (Mount Akina Mountain Pass: Summit +156m -> Valley 0m) ----
 function buildEnvironment(scene, track) {
-  // Deep NFS midnight fog + glowing twilight canyon sky dome
+  const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
+  const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
+
+  // Deep NFS midnight fog (lighter so you see winding mountain switchbacks below/above!)
   scene.background = new THREE.Color(0x060b18);
-  scene.fog = new THREE.FogExp2(0x080f22, 0.0022);
+  scene.fog = new THREE.FogExp2(0x080f22, 0.00145);
 
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(950, 28, 20),
+    new THREE.SphereGeometry(2100, 28, 20),
     new THREE.MeshBasicMaterial({ map: createSkyDomeTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
   );
+  skyDome.position.set(cx, 70, cz);
   scene.add(skyDome);
 
-  // Lights: cool moonlit fill + crisp key + warm sodium rim + subtle neon accent
+  // Lights: cool moonlit fill + crisp key + warm sodium rim
   const hemi = new THREE.HemisphereLight(0x7aa4f0, 0x162028, 1.15);
   scene.add(hemi);
 
   const moonLight = new THREE.DirectionalLight(0xd8e8ff, 1.25);
-  moonLight.position.set(160, 220, -120);
+  moonLight.position.set(cx + 260, 420, cz - 320);
   scene.add(moonLight);
 
-  // Secondary warm mountain sodium rim light so dark bodies (like R32 Black Pearl) catch crisp highlights
   const sodiumRimLight = new THREE.DirectionalLight(0xffcb88, 0.72);
-  sodiumRimLight.position.set(-140, 110, 180);
+  sodiumRimLight.position.set(cx - 240, 260, cz + 280);
   scene.add(sodiumRimLight);
 
-  // Moon & halo + Stars
+  // Moon & halo + Stars high over Mount Akina
   const moonMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(22, 20, 20),
+    new THREE.SphereGeometry(32, 20, 20),
     new THREE.MeshBasicMaterial({ color: 0xf2f7ff, fog: false })
   );
-  moonMesh.position.set(360, 320, -280);
+  moonMesh.position.set(cx + 680, 560, cz - 520);
   scene.add(moonMesh);
 
   const moonHalo = new THREE.Sprite(
@@ -848,30 +945,30 @@ function buildEnvironment(scene, track) {
       fog: false,
     })
   );
-  moonHalo.position.set(360, 320, -280);
-  moonHalo.scale.set(150, 150, 1);
+  moonHalo.position.copy(moonMesh.position);
+  moonHalo.scale.set(220, 220, 1);
   scene.add(moonHalo);
 
   const starPos = [];
-  for (let i = 0; i < 750; i++) {
+  for (let i = 0; i < 850; i++) {
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.random() * Math.PI * 0.44;
-    const r = 740;
+    const r = 1650;
     starPos.push(
-      r * Math.cos(theta) * Math.cos(phi),
-      115 + r * Math.sin(phi),
-      r * Math.sin(theta) * Math.cos(phi)
+      cx + r * Math.cos(theta) * Math.cos(phi),
+      190 + r * Math.sin(phi),
+      cz + r * Math.sin(theta) * Math.cos(phi)
     );
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
   const stars = new THREE.Points(
     starGeo,
-    new THREE.PointsMaterial({ color: 0xdbe9ff, size: 1.9, fog: false })
+    new THREE.PointsMaterial({ color: 0xdbe9ff, size: 2.3, fog: false })
   );
   scene.add(stars);
 
-  // Distant Palmont/Gunma valley city lights twinkling below Mt. Akina canyon!
+  // Twinkling Shibukawa / Gunma valley city lights glowing far below Mt. Akina!
   const cityPos = [];
   const cityCols = [];
   const palette = [
@@ -880,10 +977,10 @@ function buildEnvironment(scene, track) {
     new THREE.Color(0xff6b8b),
     new THREE.Color(0xffe6b3),
   ];
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 950; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const dist = 340 + Math.random() * 480;
-    cityPos.push(Math.cos(angle) * dist, -31 + Math.random() * 3.5, 240 + Math.sin(angle) * dist);
+    const dist = 420 + Math.random() * 980;
+    cityPos.push(cx + Math.cos(angle) * dist, -26 + Math.random() * 8, cz + 260 + Math.sin(angle) * dist);
     const col = palette[i % palette.length];
     cityCols.push(col.r, col.g, col.b);
   }
@@ -892,23 +989,41 @@ function buildEnvironment(scene, track) {
   cityGeo.setAttribute('color', new THREE.Float32BufferAttribute(cityCols, 3));
   const cityLights = new THREE.Points(
     cityGeo,
-    new THREE.PointsMaterial({ size: 4.5, vertexColors: true, transparent: true, opacity: 0.85, fog: false })
+    new THREE.PointsMaterial({ size: 5.2, vertexColors: true, transparent: true, opacity: 0.88, fog: false })
   );
   scene.add(cityLights);
 
-  // Base dark valley ground below the mountain pass
+  // Base dark valley ground far below the mountain pass
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(2400, 2400),
-    new THREE.MeshLambertMaterial({ color: 0x091114 })
+    new THREE.PlaneGeometry(5200, 5200),
+    new THREE.MeshLambertMaterial({ color: 0x070e12 })
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -34, 240);
+  ground.position.set(cx, -34, cz);
   scene.add(ground);
 
-  // ---- Build Continuous Road Ribbon + Shoulder Embankments + Guardrails ----
-  const pts = track.points;
-  const n = track.n;
+  // Towering dark Mount Haruna / Akina volcanic peaks framing the pass in the distance
+  const peakMat = new THREE.MeshLambertMaterial({ color: 0x0b161b });
+  const peaks = [
+    [cx - 640, 120, 120, 320, 360],
+    [cx - 580, 95, 760, 290, 310],
+    [cx - 620, 75, 1450, 310, 270],
+    [cx + 680, 130, 260, 340, 380],
+    [cx + 720, 100, 1020, 310, 300],
+    [cx - 180, 145, -420, 360, 410],
+  ];
+  for (const [px, py, pz, pr, ph] of peaks) {
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(pr, ph, 7), peakMat);
+    peak.position.set(px, py, pz);
+    scene.add(peak);
+  }
+
+  // ---- Build Continuous Road Ribbon + Deep Canyon Embankments + Guardrails ----
+  const pts = track.basePoints;
+  const n = pts.length;
+  const isLoop = track.isLoop;
   const halfW = track.halfWidth;
+  const segCount = isLoop ? n : n - 1;
 
   const roadPositions = [];
   const roadUVs = [];
@@ -921,7 +1036,7 @@ function buildEnvironment(scene, track) {
   const rightRailPts = [];
 
   let vAccum = 0;
-  for (let i = 0; i <= n; i++) {
+  for (let i = 0; i <= segCount; i++) {
     const p = pts[i % n];
     const r = track.getRight(p);
     if (i > 0) {
@@ -939,29 +1054,28 @@ function buildEnvironment(scene, track) {
     roadPositions.push(rx, p.y + 0.04, rz);
     roadUVs.push(0, vAccum, 1, vAccum);
 
-    // Embankment skirts sloping down to mountain terrain
-    const outerL = halfW + 18;
-    const outerR = halfW + 18;
-    bankPositions.push(lx, p.y - 0.05, lz);
-    bankPositions.push(p.x - r.x * outerL, p.y - 11.0, p.z - r.z * outerL);
-    bankPositions.push(rx, p.y - 0.05, rz);
-    bankPositions.push(p.x + r.x * outerR, p.y - 11.0, p.z + r.z * outerR);
+    // Steep dark mountain embankment skirts framing the canyon sides
+    const outerL = halfW + 24;
+    const outerR = halfW + 24;
+    bankPositions.push(lx, p.y - 0.06, lz);
+    bankPositions.push(p.x - r.x * outerL, p.y - 24.0, p.z - r.z * outerL);
+    bankPositions.push(rx, p.y - 0.06, rz);
+    bankPositions.push(p.x + r.x * outerR, p.y - 24.0, p.z + r.z * outerR);
 
-    if (i < n) {
+    if (i < segCount) {
       const base = i * 2;
       // Upward-facing winding: (L0, R0, L1) & (R0, R1, L1)
       roadIndices.push(base, base + 1, base + 2);
       roadIndices.push(base + 1, base + 3, base + 2);
 
       const b = i * 4;
-      // Left embankment
       bankIndices.push(b + 1, b, b + 5);
       bankIndices.push(b, b + 4, b + 5);
-      // Right embankment
       bankIndices.push(b + 2, b + 3, b + 6);
       bankIndices.push(b + 3, b + 7, b + 6);
+    }
 
-      // Guardrail polyline points
+    if (isLoop ? i < n : i < n) {
       const railW = halfW + 0.55;
       leftRailPts.push(new THREE.Vector3(p.x - r.x * railW, p.y + 0.72, p.z - r.z * railW));
       rightRailPts.push(new THREE.Vector3(p.x + r.x * railW, p.y + 0.72, p.z + r.z * railW));
@@ -992,7 +1106,7 @@ function buildEnvironment(scene, track) {
   bankGeo.computeVertexNormals();
   const bankMesh = new THREE.Mesh(
     bankGeo,
-    new THREE.MeshLambertMaterial({ color: 0x101d1c, side: THREE.DoubleSide })
+    new THREE.MeshLambertMaterial({ color: 0x0f1c1b, side: THREE.DoubleSide })
   );
   scene.add(bankMesh);
 
@@ -1007,8 +1121,8 @@ function buildEnvironment(scene, track) {
   const postGeo = new THREE.BoxGeometry(0.22, 1.0, 0.22);
 
   for (const railList of [leftRailPts, rightRailPts]) {
-    const curve = new THREE.CatmullRomCurve3(railList, true);
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, n, 0.16, 6, true), railMat);
+    const curve = new THREE.CatmullRomCurve3(railList, isLoop);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, n, 0.16, 6, isLoop), railMat);
     scene.add(tube);
   }
 
@@ -1061,7 +1175,7 @@ function buildEnvironment(scene, track) {
       postPositions.push([p.x + r.x * rw, p.y + 0.45, p.z + r.z * rw]);
     }
 
-    // High-curvature hairpin decorations (curbs + glowing neon NFS chevron barriers!)
+    // High-curvature hairpin decorations (curbs + double-sided neon chevron barriers visible both Downhill & Uphill!)
     const absCurv = Math.abs(p.curvature);
     if (absCurv > 0.014) {
       const innerSign = p.curvature > 0 ? 1 : -1;
@@ -1109,20 +1223,19 @@ function buildEnvironment(scene, track) {
       halo.scale.set(5.4, 5.4, 1);
       scene.add(halo);
 
-      // Warm golden light reflection pool on the wet road beneath each streetlamp
       const roadPool = new THREE.Mesh(roadLampPoolGeo, roadLampPoolMat);
       roadPool.position.set(p.x + r.x * (halfW - 3.6) * side, p.y + 0.065, p.z + r.z * (halfW - 3.6) * side);
       scene.add(roadPool);
     }
 
-    // Pine trees flanking the touge
+    // Pine trees flanking the touge mountainside
     if (i % 3 === 0) {
       for (const side of [-1, 1]) {
-        const offset = halfW + 6.5 + ((i * 17 + (side > 0 ? 9 : 3)) % 14);
+        const offset = halfW + 7.0 + ((i * 17 + (side > 0 ? 9 : 3)) % 14);
         const tx = p.x + r.x * offset * side;
         const tz = p.z + r.z * offset * side;
-        const ty = p.y - 1.2 - ((offset - halfW) * 0.25);
-        treesToPlace.push([tx, ty, tz, 0.8 + ((i * 7) % 5) * 0.14]);
+        const ty = p.y - 2.2 - ((offset - halfW) * 0.45);
+        treesToPlace.push([tx, ty, tz, 0.85 + ((i * 7) % 5) * 0.14]);
       }
     }
   }
@@ -1155,43 +1268,51 @@ function buildEnvironment(scene, track) {
   scene.add(trunkInst);
   scene.add(coneInst);
 
-  // ---- Start / Finish Neon Gantry Arch ----
-  const p0 = pts[0];
-  const gantry = new THREE.Group();
-  gantry.position.set(p0.x, p0.y, p0.z);
-  gantry.rotation.y = Math.atan2(p0.tx, p0.tz);
-
+  // ---- Helper to place Summit & Valley Neon Start/Finish Gantries ----
   const pillarGeo = new THREE.BoxGeometry(0.9, 9.5, 0.9);
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x303a4f, metalness: 0.65, roughness: 0.3 });
-  const neonStripMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
-  const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  leftPillar.position.set(-halfW - 0.8, 4.75, 0);
-  const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  rightPillar.position.set(halfW + 0.8, 4.75, 0);
 
-  const leftNeon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 8.8, 0.14), neonStripMat);
-  leftNeon.position.set(-halfW - 0.3, 4.5, 0.42);
-  const rightNeon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 8.8, 0.14), neonStripMat);
-  rightNeon.position.set(halfW + 0.3, 4.5, 0.42);
-  gantry.add(leftPillar, rightPillar, leftNeon, rightNeon);
+  const addGantry = (pt, label, neonHex, flipY = false) => {
+    const gantry = new THREE.Group();
+    gantry.position.set(pt.x, pt.y, pt.z);
+    gantry.rotation.y = Math.atan2(pt.tx, pt.tz) + (flipY ? Math.PI : 0);
 
-  const banner = new THREE.Mesh(
-    new THREE.BoxGeometry(track.roadWidth + 2.5, 2.5, 0.6),
-    new THREE.MeshBasicMaterial({ map: createBannerTexture() })
-  );
-  banner.position.set(0, 8.6, 0);
-  gantry.add(banner);
+    const neonMat = new THREE.MeshBasicMaterial({ color: neonHex });
+    const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    leftPillar.position.set(-halfW - 0.8, 4.75, 0);
+    const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    rightPillar.position.set(halfW + 0.8, 4.75, 0);
 
-  // Checkered start line strip on the asphalt
-  const startLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(track.roadWidth - 1.2, 2.2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  );
-  startLine.rotation.x = -Math.PI / 2;
-  startLine.position.set(0, 0.08, 0);
-  gantry.add(startLine);
+    const leftNeon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 8.8, 0.16), neonMat);
+    leftNeon.position.set(-halfW - 0.3, 4.5, 0.42);
+    const rightNeon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 8.8, 0.16), neonMat);
+    rightNeon.position.set(halfW + 0.3, 4.5, 0.42);
+    gantry.add(leftPillar, rightPillar, leftNeon, rightNeon);
 
-  scene.add(gantry);
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(track.roadWidth + 2.5, 2.5, 0.6),
+      new THREE.MeshBasicMaterial({ map: createBannerTexture(label) })
+    );
+    banner.position.set(0, 8.6, 0);
+    gantry.add(banner);
+
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(track.roadWidth - 1.2, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(0, 0.08, 0);
+    gantry.add(strip);
+
+    scene.add(gantry);
+  };
+
+  // Summit Gantry (Downhill Start / Uphill Finish)
+  addGantry(pts[0], 'MT. AKINA  •  SUMMIT 156M', 0x38e8ff, false);
+  // Valley Finish Gantry (Downhill Finish / Uphill Start)
+  if (!isLoop) {
+    addGantry(pts[n - 1], 'MT. AKINA  •  VALLEY GATE', 0xffae00, true);
+  }
 }
 
 // ---- NFS Visual FX Pool (Drift Smoke, Skid Marks, Metallic Collision Sparks & Taillight Streaks) ----
@@ -1401,19 +1522,24 @@ class Racer {
     this.halfL = footprint.halfL;
     this.halfW = footprint.halfW;
 
-    // Precompute curvature-limited + backward-braking speed profile for AI rivals
-    if (!isPlayer) {
-      this.speedProfile = track.buildSpeedProfile(
-        58 * skill,
-        52 * skill,
+    // Precompute curvature-limited + gravity-aware braking speed profile for AI rivals
+    this.speedProfile = null;
+    this.rebuildSpeedProfile();
+
+    this.reset(startIndex, laneOffset);
+  }
+
+  rebuildSpeedProfile() {
+    if (!this.isPlayer) {
+      this.speedProfile = this.track.buildSpeedProfile(
+        58 * this.skill,
+        52 * this.skill,
         38,
-        1.78 * skill
+        1.78 * this.skill
       );
     } else {
       this.speedProfile = null;
     }
-
-    this.reset(startIndex, laneOffset);
   }
 
   reset(startIndex, laneOffset = this.laneOffset) {
@@ -1431,7 +1557,11 @@ class Racer {
     this.steerAngle = 0;
     this.visualRoll = 0;
     this.visualPitch = 0;
-    this.roadSlopePitch = 0;
+    const initClosest = this.track.findClosest(this.x, this.z, startIndex);
+    this.roadSlopePitch = initClosest.slopePitch || 0;
+    this.roadGrade = (initClosest.grade || 0) * 100;
+    this.gravForceG = 0;
+    this.distToFinish = Math.max(0, this.track.totalLength - (initClosest.distAlong || 0));
 
     // Telemetry / drift state
     this.speed = 0;
@@ -1446,7 +1576,7 @@ class Racer {
     this.tailStreakTimer = 0;
     this.stuckTimer = 0;
 
-    // Lap progress tracking
+    // Stage / Lap progress tracking
     this.trackIndex = startIndex;
     this.lap = 1;
     this.maxIndexThisLap = startIndex;
@@ -1459,9 +1589,14 @@ class Racer {
     this.syncMesh(0, 0, 0);
   }
 
-  // Compute AI inputs using precomputed speed profile, dynamic look-ahead, apex racing line,
+  // Compute AI inputs using gravity-aware speed profile, dynamic look-ahead, apex racing line,
   // overtaking avoidance, proactive wall-margin bias, controlled drifting, and anti-stuck recovery
   computeAIControls(dt, playerProgress, allRacers, raceElapsed) {
+    // Coast smoothly to a stop after crossing the mountain finish gate
+    if (this.finished && !this.track.isLoop) {
+      return { throttle: 0, brake: this.speed > 4 ? 0.65 : 0, steer: 0, drift: false };
+    }
+
     const closest = this.track.findClosest(this.x, this.z, this.trackIndex);
     const lat = closest.lateral;
     const halfW = this.track.halfWidth;
@@ -1564,13 +1699,15 @@ class Racer {
     const gap = playerProgress - this.totalProgress;
     const rubberBand = clamp(1.0 + gap * 0.0022, 0.91, 1.10);
 
-    // Target speed from precomputed curvature/braking profile
+    // Target speed from gravity-aware curvature/braking profile
     const n = this.track.n;
     const idx0 = this.trackIndex;
+    const idx1 = this.track.isLoop ? (idx0 + 1) % n : Math.min(n - 1, idx0 + 1);
+    const idx2 = this.track.isLoop ? (idx0 + 2) % n : Math.min(n - 1, idx0 + 2);
     const profV = Math.min(
       this.speedProfile[idx0],
-      this.speedProfile[(idx0 + 1) % n],
-      this.speedProfile[(idx0 + 2) % n]
+      this.speedProfile[idx1],
+      this.speedProfile[idx2]
     );
     const targetSpeed = profV * rubberBand;
 
@@ -1601,17 +1738,29 @@ class Racer {
       : this.computeAIControls(dt, playerProgress, allRacers, raceElapsed);
     this.ctrl = ctrl;
 
+    // Sample current mountain slope for exact gravitational force projection!
+    const preClosest = this.track.findClosest(this.x, this.z, this.trackIndex);
+    const sinSlope = preClosest.sinSlope || 0; // <0 downhill, >0 uphill
+
     // Forward & Right basis vectors (Three.js Y-up: Forward = (sin h, cos h), Right = (-cos h, sin h))
     const fx = Math.sin(this.heading);
     const fz = Math.cos(this.heading);
     const rx = -Math.cos(this.heading);
     const rz = Math.sin(this.heading);
 
+    // World downhill gravity acceleration vector projected onto the car's forward & lateral axes!
+    // Downhill (sinSlope < 0) => gravMag > 0 pushes forward; Uphill (sinSlope > 0) => gravMag < 0 pulls backward!
+    const gravMag = -GRAVITY_ACCEL * sinSlope;
+    const gravWx = gravMag * preClosest.point.tx;
+    const gravWz = gravMag * preClosest.point.tz;
+    const gravForward = gravWx * fx + gravWz * fz;
+    const gravLateral = gravWx * rx + gravWz * rz;
+
     // Decompose world velocity into car-local forward and lateral components
     let forwardVel = this.vx * fx + this.vz * fz;
     let lateralVel = this.vx * rx + this.vz * rz;
 
-    // 1. Throttle, Nitrous (N2O) & Brake / Reverse
+    // 1. Throttle, Nitrous (N2O), Brake & Real Gravitational Force Impact
     const wantsNos = this.isPlayer && Boolean(ctrl.nos) && this.nos > 3 && forwardVel > 6 && ctrl.brake < 0.2;
     this.nosActive = wantsNos;
     if (this.isPlayer) {
@@ -1625,22 +1774,26 @@ class Racer {
     const boostMult = this.nosActive ? 1.24 : this.driftBoostTimer > 0 ? 1.18 : 1.0;
     if (this.driftBoostTimer > 0) this.driftBoostTimer = Math.max(0, this.driftBoostTimer - dt);
 
-    const maxForward = (this.isPlayer ? 60 : 58 * this.skill) * boostMult;
+    // Gravity alters terminal speed: downhill surges faster (+14%), uphill requires Nitrous & clean corner exits!
+    const slopeTopSpeedMult = clamp(1 - sinSlope * 1.35, 0.89, 1.14);
+    const maxForward = (this.isPlayer ? 60 : 58 * this.skill) * boostMult * slopeTopSpeedMult;
     const accel = (this.isPlayer ? 39 : 38 * this.skill) * boostMult;
     const brakeDecel = 56;
 
     if (ctrl.throttle > 0 || this.nosActive) {
       const driveInput = this.nosActive ? 1.0 : ctrl.throttle;
-      // Slightly gentler acceleration near top speed
       const speedFactor = clamp(1 - (forwardVel / maxForward) * 0.55, 0.2, 1.15);
       forwardVel += driveInput * accel * speedFactor * dt;
     }
+
+    // Apply longitudinal mountain gravity force (surges downhill, fights climb & causes rollback uphill!)
+    forwardVel += gravForward * dt;
 
     if (ctrl.brake > 0) {
       if (forwardVel > 1.5) {
         forwardVel = Math.max(0, forwardVel - ctrl.brake * brakeDecel * dt);
       } else {
-        // Gentle reverse when stopped
+        // Gentle reverse when stopped (or hold brake on steep hills)
         forwardVel = Math.max(-14, forwardVel - ctrl.brake * 18 * dt);
       }
     }
@@ -1648,7 +1801,7 @@ class Racer {
     // Natural rolling & aerodynamic drag
     forwardVel -= forwardVel * 0.24 * dt;
 
-    // 2. Steering & Drift Dynamics
+    // 2. Steering & Gravity-Influenced Drift Dynamics
     const absForward = Math.abs(forwardVel);
     const speedSteerScale = this.isPlayer
       ? clamp(absForward / 10, 0, 1)
@@ -1662,11 +1815,9 @@ class Racer {
       (ctrl.drift && absForward > 13) ||
       (this.isPlayer && ctrl.brake > 0.3 && Math.abs(ctrl.steer) > 0.6 && absForward > 24);
 
-    // Target yaw rate is higher during drift so the rear kicks out smoothly
     const baseTurnRate = wantsDrift ? 2.55 : this.isPlayer ? 1.95 : 2.1;
     const targetAngVel = ctrl.steer * baseTurnRate * speedSteerScale * dirSign;
 
-    // Smooth yaw response (feels weighty, easy to counter-steer!)
     const yawSmooth = wantsDrift ? 6.5 : 10.5;
     this.angularVel += (targetAngVel - this.angularVel) * clamp(yawSmooth * dt, 0, 1);
     this.heading = wrapAngle(this.heading + this.angularVel * dt);
@@ -1677,22 +1828,26 @@ class Racer {
     const nrx = -Math.cos(this.heading);
     const nrz = Math.sin(this.heading);
 
-    // Reconstruct world velocity BEFORE lateral grip decay, then re-project onto new heading
     const worldVx = fx * forwardVel + rx * lateralVel;
     const worldVz = fz * forwardVel + rz * lateralVel;
 
     let newForward = worldVx * nfx + worldVz * nfz;
     let newLateral = worldVx * nrx + worldVz * nrz;
 
-    // Lateral grip: LOW while drifting (car slides sideways!), HIGH when gripping
-    const lateralGrip = this.isPlayer
+    // Lateral gravity pulls sideways during steep downhill/uphill hairpin drifts!
+    newLateral += gravLateral * 0.52 * dt;
+
+    // Weight transfer from slope: downhill unloads rear tires slightly (sweeping Initial D drifts!),
+    // uphill plants weight onto rear drive tires (extra launch traction out of hairpins!)
+    const weightGripMult = clamp(1 + sinSlope * 1.15, 0.88, 1.14);
+    const baseLateralGrip = this.isPlayer
       ? wantsDrift
         ? 1.85
         : 7.6
       : wantsDrift
         ? 3.4
         : 8.2;
-    newLateral *= Math.exp(-lateralGrip * dt);
+    newLateral *= Math.exp(-baseLateralGrip * weightGripMult * dt);
 
     // Slight drift drag so you control speed through hairpins, while throttle sustains the slide
     if (wantsDrift) {
@@ -1715,6 +1870,29 @@ class Racer {
     const elevAlpha = 1 - Math.exp(-24 * dt);
     this.y += (closest.y - this.y) * elevAlpha;
     this.roadSlopePitch += ((closest.slopePitch || 0) - this.roadSlopePitch) * (1 - Math.exp(-10 * dt));
+    this.roadGrade += ((closest.grade || 0) * 100 - this.roadGrade) * (1 - Math.exp(-8 * dt));
+    this.gravForceG += ((gravForward / 9.81) - this.gravForceG) * (1 - Math.exp(-8 * dt));
+    this.distToFinish = Math.max(0, this.track.totalLength - (closest.distAlong || 0));
+
+    // Prevent cars from reversing behind the open-pass starting gate or driving past the far valley end
+    if (!this.track.isLoop) {
+      if (closest.index === 0 && closest.along < -2.0) {
+        const pushBack = -2.0 - closest.along;
+        this.x += closest.point.tx * pushBack;
+        this.z += closest.point.tz * pushBack;
+        const vAlong = this.vx * closest.point.tx + this.vz * closest.point.tz;
+        if (vAlong < 0) {
+          this.vx -= closest.point.tx * vAlong;
+          this.vz -= closest.point.tz * vAlong;
+        }
+      } else if (closest.index >= this.track.n - 1 && closest.along > 4.0) {
+        const pullBack = closest.along - 4.0;
+        this.x -= closest.point.tx * pullBack;
+        this.z -= closest.point.tz * pullBack;
+        this.vx *= 0.85;
+        this.vz *= 0.85;
+      }
+    }
 
     const maxLat = this.track.halfWidth - 1.25;
     if (Math.abs(closest.lateral) > maxLat) {
@@ -1779,7 +1957,6 @@ class Racer {
       this.smokeTimer -= dt;
       if (this.smokeTimer <= 0) {
         this.smokeTimer = 0.032;
-        // Rear wheel positions in world space
         const rearX = this.x - nfx * 1.35;
         const rearZ = this.z - nfz * 1.35;
         const leftRearX = rearX - nrx * 0.85;
@@ -1793,7 +1970,6 @@ class Racer {
         effects.emitSkid(rightRearX, this.y, rightRearZ, this.heading);
       }
     } else if (wasDrifting && this.driftCombo > 0) {
-      // Bank combo & grant satisfying mini drift-exit boost!
       if (this.driftCombo > 80) {
         const mult = this.driftCombo > 2600 ? 4 : this.driftCombo > 1400 ? 3 : this.driftCombo > 600 ? 2 : 1;
         this.totalDriftScore += Math.floor(this.driftCombo * mult);
@@ -1816,16 +1992,30 @@ class Racer {
       }
     }
 
-    // 5. Lap & Progress Accounting
+    // 5. Stage / Lap Progress Accounting
     const prevIdx = this.trackIndex;
     const newIdx = closest.index;
     const n = this.track.n;
 
-    // Detect crossing start/finish forward (from near end of loop to near 0)
-    if (prevIdx > n * 0.82 && newIdx < n * 0.18 && this.maxIndexThisLap > n * 0.65) {
-      this.lap += 1;
-      this.maxIndexThisLap = newIdx;
-      if (this.lap > this.track.totalLaps && !this.finished) {
+    if (this.track.isLoop) {
+      if (prevIdx > n * 0.82 && newIdx < n * 0.18 && this.maxIndexThisLap > n * 0.65) {
+        this.lap += 1;
+        this.maxIndexThisLap = newIdx;
+        if (this.lap > this.track.totalLaps && !this.finished) {
+          this.finished = true;
+          this.finishTime = raceElapsed;
+          if (this.driftCombo > 0) {
+            this.totalDriftScore += Math.floor(this.driftCombo);
+            this.driftCombo = 0;
+          }
+        }
+      } else if (newIdx > this.maxIndexThisLap && newIdx - this.maxIndexThisLap < n * 0.35) {
+        this.maxIndexThisLap = newIdx;
+      }
+      this.totalProgress = (this.lap - 1) * n + newIdx;
+    } else {
+      // Point-to-point Mount Akina Downhill / Uphill Finish Gate detection
+      if (newIdx >= n - 4 && !this.finished) {
         this.finished = true;
         this.finishTime = raceElapsed;
         if (this.driftCombo > 0) {
@@ -1833,12 +2023,10 @@ class Racer {
           this.driftCombo = 0;
         }
       }
-    } else if (newIdx > this.maxIndexThisLap && newIdx - this.maxIndexThisLap < n * 0.35) {
-      this.maxIndexThisLap = newIdx;
+      this.totalProgress = this.finished ? n + 1000 - this.finishTime : newIdx;
     }
 
     this.trackIndex = newIdx;
-    this.totalProgress = (this.lap - 1) * n + newIdx;
 
     // 6. Sync 3D Car Visuals (position, yaw, wheel steering & spin, body roll, brake lights, boost flame)
     this.steerAngle += (ctrl.steer * 0.48 - this.steerAngle) * clamp(14 * dt, 0, 1);
@@ -2158,7 +2346,40 @@ function setupInput() {
     });
   }
 
+  if (BTN_DOWNHILL) {
+    BTN_DOWNHILL.addEventListener('click', () => setRouteMode('downhill'));
+  }
+  if (BTN_UPHILL) {
+    BTN_UPHILL.addEventListener('click', () => setRouteMode('uphill'));
+  }
+
   START_BTN.addEventListener('click', startRace);
+}
+
+function setRouteMode(mode) {
+  routeMode = mode === 'uphill' ? 'uphill' : 'downhill';
+  if (BTN_DOWNHILL) BTN_DOWNHILL.classList.toggle('active', routeMode === 'downhill');
+  if (BTN_UPHILL) BTN_UPHILL.classList.toggle('active', routeMode === 'uphill');
+  if (MINIMAP_LABEL) {
+    MINIMAP_LABEL.textContent = routeMode === 'downhill' ? 'MT. AKINA • DOWNHILL' : 'MT. AKINA • UPHILL';
+  }
+  if (START_BTN) {
+    START_BTN.textContent = routeMode === 'downhill' ? 'IGNITE DOWNHILL BATTLE' : 'IGNITE UPHILL BATTLE';
+  }
+
+  if (track) {
+    track.setDirection(routeMode);
+    for (const car of racers) {
+      car.rebuildSpeedProfile();
+    }
+    if (player && racers.length > 0 && raceState !== 'racing') {
+      player.reset(2, 3.8);
+      track.rivals.forEach((cfg, idx) => {
+        if (racers[idx + 1]) racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
+      });
+      drawMinimap();
+    }
+  }
 }
 
 function startRace() {
@@ -2167,7 +2388,13 @@ function startRace() {
   raceTime = 0;
   raceState = 'racing';
 
-  // Reset all 4 cars onto the Mount Akina starting grid (only 1 controlled by user!)
+  // Ensure track direction & AI braking profiles match active Downhill / Uphill selection
+  track.setDirection(routeMode);
+  for (const car of racers) {
+    car.rebuildSpeedProfile();
+  }
+
+  // Reset all 4 cars onto the Mount Akina Summit (Downhill) or Valley (Uphill) starting grid
   player.reset(2, 3.8);
   track.rivals.forEach((cfg, idx) => {
     racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
@@ -2176,8 +2403,8 @@ function startRace() {
   // Snap camera right behind AE86
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
-  camPos.set(player.x - fx * 11, player.y + 4.8, player.z - fz * 11);
-  camLook.set(player.x + fx * 12, player.y + 1.4, player.z + fz * 12);
+  camPos.set(player.x - fx * 10, player.y + 4.2, player.z - fz * 10);
+  camLook.set(player.x + fx * 14, player.y + 1.3, player.z + fz * 14);
 
   OVERLAY.classList.add('hidden');
   FINISH_SUMMARY.classList.add('hidden');
@@ -2384,10 +2611,12 @@ function updateCamera(dt) {
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
 
+  const slopeSin = Math.sin(-player.roadSlopePitch || 0); // <0 downhill, >0 uphill
+
   if (cameraMode === 2) {
-    // Hood / bumper view
+    // Hood / bumper view aligned to mountain slope
     camera.position.set(player.x + fx * 1.1 + shakeX * 0.4, player.y + 1.58 + shakeY * 0.4, player.z + fz * 1.1);
-    camera.lookAt(player.x + fx * 26, player.y + 1.12, player.z + fz * 26);
+    camera.lookAt(player.x + fx * 26, player.y + 1.12 + slopeSin * 20, player.z + fz * 26);
     const hoodFov = 70 + (player.nosActive ? 9 : 0);
     camera.fov += (hoodFov - camera.fov) * (1 - Math.exp(-6 * dt));
     camera.updateProjectionMatrix();
@@ -2410,8 +2639,9 @@ function updateCamera(dt) {
   const distBack = (cameraMode === 1 ? 12.8 : 8.8) + (player.nosActive ? 0.85 : 0);
   const height = cameraMode === 1 ? 5.1 : 3.45;
 
+  // Match road elevation behind & ahead so chase camera shows steep downhill plunges & uphill climbs dramatically!
   const targetCamX = player.x - dirX * distBack;
-  const targetCamY = player.y + height;
+  const targetCamY = player.y + height - slopeSin * distBack * 0.55;
   const targetCamZ = player.z - dirZ * distBack;
 
   // Frame-rate-independent exponential damping (butter-smooth at 30, 60, or 120 Hz!)
@@ -2422,7 +2652,7 @@ function updateCamera(dt) {
   camPos.z += (targetCamZ - camPos.z) * followXZ;
 
   const lookTargetX = player.x + dirX * 14;
-  const lookTargetY = player.y + 1.2;
+  const lookTargetY = player.y + 1.2 + slopeSin * 11;
   const lookTargetZ = player.z + dirZ * 14;
 
   const lookAlpha = 1 - Math.exp(-14.5 * dt);
@@ -2464,7 +2694,7 @@ function drawMinimap() {
   ctx.lineTo(w - 6, h * 0.5);
   ctx.stroke();
 
-  // Draw winding Akina track outline with NFS neon glow
+  // Draw winding Mt. Akina mountain pass outline with Summit->Valley elevation gradient
   ctx.beginPath();
   track.points.forEach((p, idx) => {
     const px = mapX(p.x);
@@ -2472,19 +2702,42 @@ function drawMinimap() {
     if (idx === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   });
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(56, 224, 255, 0.24)';
+  if (track.isLoop) ctx.closePath();
+
+  const pStart = track.points[0];
+  const pEnd = track.points[track.points.length - 1];
+  const grad = ctx.createLinearGradient(mapX(pStart.x), mapY(pStart.z), mapX(pEnd.x), mapY(pEnd.z));
+  if (routeMode === 'downhill') {
+    grad.addColorStop(0, '#38e8ff');
+    grad.addColorStop(1, '#ffae00');
+  } else {
+    grad.addColorStop(0, '#ffae00');
+    grad.addColorStop(1, '#38e8ff');
+  }
+
+  ctx.strokeStyle = 'rgba(56, 224, 255, 0.22)';
   ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   ctx.stroke();
 
-  ctx.strokeStyle = '#38e0ff';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
-  // Start/finish marker
-  const p0 = track.points[0];
-  ctx.fillStyle = '#ffae00';
-  ctx.fillRect(mapX(p0.x) - 5, mapY(p0.z) - 2, 10, 4);
+  // Start (cyan/green) & Finish (amber checkered) gate markers
+  ctx.fillStyle = '#38e8ff';
+  ctx.beginPath();
+  ctx.arc(mapX(pStart.x), mapY(pStart.z), 4.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (!track.isLoop) {
+    ctx.fillStyle = '#ffae00';
+    ctx.fillRect(mapX(pEnd.x) - 5, mapY(pEnd.z) - 3, 10, 6);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mapX(pEnd.x) - 5, mapY(pEnd.z) - 3, 10, 6);
+  }
 
   // Draw AI rivals first, then player directional arrow on top
   for (const car of racers) {
@@ -2655,7 +2908,25 @@ function updateHUD() {
   const pos = sorted.findIndex((c) => c.isPlayer) + 1;
 
   HUD_POS.innerHTML = `${pos}<small>/${racers.length}</small>`;
-  HUD_LAP.innerHTML = `${Math.min(player.lap, track.totalLaps)}<small>/${track.totalLaps}</small>`;
+  if (track.isLoop) {
+    HUD_LAP.innerHTML = `${Math.min(player.lap, track.totalLaps)}<small>/${track.totalLaps}</small>`;
+  } else {
+    HUD_LAP.innerHTML = `${(player.distToFinish / 1000).toFixed(2)}<small>KM</small>`;
+  }
+
+  // Live Mountain Slope Grade & Gravitational Force Impact readout!
+  if (HUD_GRADE && HUD_GRADE_PILL && HUD_GRADE_LBL) {
+    const gPct = player.roadGrade || 0;
+    const isDown = gPct <= 0.1;
+    HUD_GRADE_PILL.classList.toggle('downhill', isDown);
+    HUD_GRADE_PILL.classList.toggle('uphill', !isDown);
+    const gForce = player.gravForceG || 0;
+    const gSign = gForce >= 0 ? '+' : '';
+    HUD_GRADE_LBL.textContent = isDown ? `GRAV ⬇ ${gSign}${gForce.toFixed(2)}G` : `GRAV ⬆ ${gSign}${gForce.toFixed(2)}G`;
+    const pSign = gPct > 0.05 ? '+' : '';
+    HUD_GRADE.innerHTML = `${pSign}${gPct.toFixed(1)}<small>%</small>`;
+  }
+
   HUD_TIME.textContent = formatTime(raceTime);
   HUD_TOTAL_DRIFT.textContent = Math.floor(player.totalDriftScore).toLocaleString();
 
@@ -2684,13 +2955,14 @@ function updateHUD() {
   }
 
   STANDINGS_EL.innerHTML = sorted
-    .map(
-      (c, i) =>
-        `<div class="standing-row ${c.isPlayer ? 'is-player' : ''}">
+    .map((c, i) => {
+      const pct = c.finished ? 'FIN' : `${Math.min(99, Math.round((c.trackIndex / Math.max(1, track.n - 1)) * 100))}%`;
+      const rightStat = track.isLoop ? `L${Math.min(c.lap, track.totalLaps)}` : pct;
+      return `<div class="standing-row ${c.isPlayer ? 'is-player' : ''}">
           <span><span class="standing-dot" style="background:${c.isPlayer ? '#38e8ff' : c.color}"></span>${i + 1}. ${escapeHtml(c.name)}</span>
-          <span class="mono">L${Math.min(c.lap, track.totalLaps)}</span>
-        </div>`
-    )
+          <span class="mono">${rightStat}</span>
+        </div>`;
+    })
     .join('');
 
   drawMinimap();
@@ -2700,15 +2972,18 @@ function updateHUD() {
     raceState = 'finished';
     if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
     const finalScore = Math.floor(player.totalDriftScore);
-    const driverName = DRIVER_INPUT.value.trim() || 'Takumi';
+    const rawName = DRIVER_INPUT.value.trim() || 'Takumi';
+    const routeTag = routeMode === 'downhill' ? 'DH' : 'UH';
+    const driverName = rawName.includes('[') ? rawName : `${rawName} [${routeTag}]`;
+    const modeLabel = routeMode === 'downhill' ? 'Mt. Akina Downhill' : 'Mt. Akina Uphill';
 
-    OVERLAY_TITLE.textContent = 'TOUGE COMPLETE!';
-    OVERLAY_SUBTITLE.textContent = `You conquered Mt. Akina in ${ordinal(pos)} place!`;
+    OVERLAY_TITLE.textContent = routeMode === 'downhill' ? 'DOWNHILL COMPLETE!' : 'UPHILL COMPLETE!';
+    OVERLAY_SUBTITLE.textContent = `You conquered ${modeLabel} in ${ordinal(pos)} place!`;
     SUM_POS.textContent = ordinal(pos);
     SUM_TIME.textContent = formatTime(player.finishTime);
     SUM_DRIFT.textContent = finalScore.toLocaleString();
     FINISH_SUMMARY.classList.remove('hidden');
-    START_BTN.textContent = 'RACE AGAIN';
+    START_BTN.textContent = routeMode === 'downhill' ? 'RACE DOWNHILL AGAIN' : 'RACE UPHILL AGAIN';
     OVERLAY.classList.remove('hidden');
 
     submitScore(driverName, finalScore, player.finishTime, pos);
@@ -2784,7 +3059,7 @@ async function init() {
 
   // Setup Three.js Renderer (ACES Filmic tone mapping + midnight reflection environment map)
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 1300);
+  camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 2800);
 
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setSize(window.innerWidth, window.innerHeight);
