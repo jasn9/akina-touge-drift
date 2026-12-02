@@ -12,6 +12,9 @@ html, body {
   color: #f4f7ff;
   font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
 }
 
 #game-container {
@@ -633,4 +636,450 @@ kbd {
 .lb-row {
   display: flex;
   justify-content: space-between;
+}
+
+/* ============================================================================
+   Mobile Multi-Touch Racing Controls & Responsive Mobile HUD
+   ============================================================================ */
+.mobile-actions,
+.touch-controls,
+.mobile-controls-hint {
+  display: none;
+}
+
+.mobile-actions {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 8px;
+  pointer-events: auto;
+  z-index: 15;
+}
+
+.mobile-util-btn {
+  padding: 6px 12px;
+  background: rgba(8, 14, 28, 0.84);
+  border: 1px solid rgba(56, 224, 255, 0.42);
+  color: #dcecff;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  transform: skewX(-10deg);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-util-btn:active,
+.mobile-util-btn.muted {
+  background: rgba(56, 224, 255, 0.28);
+  color: #ffffff;
+}
+
+.touch-controls {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.touch-left,
+.touch-right {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-left {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.touch-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.touch-right-top,
+.touch-right-bottom {
+  display: flex;
+  gap: 10px;
+}
+
+.touch-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  background: linear-gradient(160deg, rgba(14, 24, 48, 0.84), rgba(6, 10, 22, 0.88));
+  border: 2px solid rgba(56, 224, 255, 0.48);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 60ms ease, background 60ms ease, box-shadow 60ms ease;
+}
+
+.touch-btn.active {
+  transform: scale(0.95);
+  box-shadow: 0 0 24px rgba(56, 232, 255, 0.72), inset 0 0 14px rgba(255, 255, 255, 0.22);
+}
+
+.steer-btn {
+  width: 76px;
+  height: 76px;
+  font-size: 28px;
+  border-radius: 14px;
+}
+
+.steer-btn.active {
+  background: rgba(56, 224, 255, 0.34);
+  border-color: #6ceeff;
+}
+
+.gas-btn {
+  width: 82px;
+  height: 82px;
+  font-size: 16px;
+  border-radius: 16px;
+  border-color: rgba(29, 233, 182, 0.72);
+  background: linear-gradient(160deg, rgba(16, 62, 54, 0.84), rgba(8, 22, 24, 0.9));
+}
+
+.gas-btn.active {
+  background: rgba(29, 233, 182, 0.45);
+  box-shadow: 0 0 26px rgba(29, 233, 182, 0.75);
+}
+
+.brake-btn {
+  width: 68px;
+  height: 68px;
+  font-size: 14px;
+  border-radius: 14px;
+  border-color: rgba(255, 46, 85, 0.7);
+  background: linear-gradient(160deg, rgba(64, 16, 28, 0.84), rgba(22, 8, 14, 0.9));
+}
+
+.brake-btn.active {
+  background: rgba(255, 46, 85, 0.48);
+  box-shadow: 0 0 24px rgba(255, 46, 85, 0.75);
+}
+
+.drift-btn {
+  width: 78px;
+  height: 54px;
+  font-size: 13px;
+  border-radius: 12px;
+  border-color: rgba(255, 174, 0, 0.75);
+  background: linear-gradient(160deg, rgba(68, 44, 12, 0.84), rgba(24, 16, 6, 0.9));
+  color: #ffdc73;
+}
+
+.drift-btn.active {
+  background: rgba(255, 174, 0, 0.5);
+  color: #ffffff;
+  box-shadow: 0 0 24px rgba(255, 174, 0, 0.78);
+}
+
+.nos-btn {
+  width: 68px;
+  height: 54px;
+  font-size: 14px;
+  border-radius: 12px;
+  border-color: rgba(56, 232, 255, 0.82);
+  background: linear-gradient(160deg, rgba(12, 46, 74, 0.86), rgba(6, 18, 34, 0.92));
+  color: #7df2ff;
+}
+
+.nos-btn.active {
+  background: rgba(56, 232, 255, 0.52);
+  color: #ffffff;
+  box-shadow: 0 0 26px rgba(56, 232, 255, 0.9);
+}
+
+.mobile-controls-hint {
+  background: rgba(56, 224, 255, 0.08);
+  border: 1px solid rgba(56, 224, 255, 0.25);
+  padding: 9px 11px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: #d6ecff;
+  line-height: 1.45;
+}
+
+/* Activate touch UI on coarse pointers, narrow screens, or explicit touch-mode class */
+@media (hover: none) and (pointer: coarse), (max-width: 960px) {
+  .mobile-actions {
+    display: flex;
+  }
+
+  .touch-controls {
+    display: flex;
+  }
+
+  .hud-bottom-left {
+    display: none;
+  }
+
+  .controls-grid {
+    display: none;
+  }
+
+  .mobile-controls-hint {
+    display: block;
+  }
+
+  .hud-top-left {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    gap: 5px;
+    max-width: 44vw;
+  }
+
+  .stat-pill {
+    padding: 4px 8px;
+    min-width: 60px;
+  }
+
+  .stat-pill .label {
+    font-size: 8px;
+  }
+
+  .stat-pill .value {
+    font-size: 16px;
+  }
+
+  .hud-top-right {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    gap: 6px;
+  }
+
+  .minimap-box {
+    padding: 4px 5px;
+  }
+
+  #minimap {
+    width: 108px;
+    height: 108px;
+  }
+
+  .minimap-label {
+    font-size: 7px;
+    letter-spacing: 0.12em;
+  }
+
+  .standings-card {
+    width: 144px;
+    padding: 5px 6px;
+    font-size: 10px;
+  }
+
+  /* Position compact NFS tachometer cleanly beside the left steer pad so the car stays unobstructed */
+  .hud-bottom-right {
+    left: max(176px, calc(env(safe-area-inset-left) + 172px));
+    right: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    transform: none;
+  }
+
+  .cluster {
+    padding: 5px;
+    gap: 0;
+    clip-path: none;
+    border-radius: 50%;
+    border-bottom-width: 1px;
+  }
+
+  .telemetry-col {
+    display: none;
+  }
+
+  .tach-wrap,
+  #tach-canvas {
+    width: 104px;
+    height: 104px;
+  }
+
+  .tach-center {
+    padding-top: 8px;
+  }
+
+  .speed-num {
+    font-size: 24px;
+  }
+
+  .speed-unit {
+    font-size: 7px;
+  }
+
+  .gear-pill {
+    margin-top: 2px;
+    padding: 1px 7px;
+    font-size: 9px;
+  }
+
+  .gear-pill span {
+    font-size: 12px;
+  }
+
+  .drift-banner {
+    top: 52px;
+    padding: 5px 16px;
+  }
+
+  .drift-combo {
+    font-size: 20px;
+  }
+
+  .overlay {
+    justify-content: center;
+    align-items: center;
+    padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    background: rgba(4, 7, 16, 0.72);
+  }
+
+  .modal {
+    max-width: 420px;
+    padding: 18px 16px 14px;
+    max-height: 92vh;
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+
+  .modal h1 {
+    font-size: 26px;
+  }
+}
+
+/* Extra-compact portrait phone polish (zero overlap on 360-560px screens) */
+@media (max-width: 560px) {
+  .standings-card {
+    display: none;
+  }
+
+  .mobile-actions {
+    top: calc(max(10px, env(safe-area-inset-top)) + 132px);
+    right: max(10px, env(safe-area-inset-right));
+    left: auto;
+    transform: none;
+    gap: 5px;
+  }
+
+  .mobile-util-btn {
+    padding: 5px 8px;
+    font-size: 10px;
+  }
+
+  .hud-bottom-right {
+    left: max(14px, env(safe-area-inset-left));
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 84px);
+    transform: none;
+  }
+
+  .steer-btn {
+    width: 68px;
+    height: 68px;
+    font-size: 24px;
+  }
+
+  .gas-btn {
+    width: 72px;
+    height: 72px;
+    font-size: 14px;
+  }
+
+  .brake-btn {
+    width: 60px;
+    height: 60px;
+    font-size: 13px;
+  }
+
+  .drift-btn {
+    width: 68px;
+    height: 46px;
+    font-size: 12px;
+  }
+
+  .nos-btn {
+    width: 60px;
+    height: 46px;
+    font-size: 12px;
+  }
+
+  .tach-wrap,
+  #tach-canvas {
+    width: 92px;
+    height: 92px;
+  }
+
+  .speed-num {
+    font-size: 21px;
+  }
+}
+
+/* Compact landscape phone height */
+@media (max-height: 500px) and (max-width: 960px) {
+  .standings-card {
+    display: none;
+  }
+
+  #minimap {
+    width: 84px;
+    height: 84px;
+  }
+
+  .hud-bottom-right {
+    left: max(168px, calc(env(safe-area-inset-left) + 166px));
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+
+  .tach-wrap,
+  #tach-canvas {
+    width: 90px;
+    height: 90px;
+  }
+
+  .speed-num {
+    font-size: 21px;
+  }
+
+  .steer-btn {
+    width: 66px;
+    height: 66px;
+  }
+
+  .gas-btn {
+    width: 72px;
+    height: 72px;
+  }
+
+  .brake-btn {
+    width: 60px;
+    height: 60px;
+  }
+
+  .drift-btn,
+  .nos-btn {
+    height: 44px;
+  }
+}
+
+body.touch-active .mobile-actions,
+body.touch-active .touch-controls {
+  display: flex;
+}
+
+body.touch-active .hud-bottom-left {
+  display: none;
 }

@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#04070f" />
   <title>Akina Touge Drift — Need for Speed Touge Edition</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="./static/style.css" />
 </head>
 <body>
   <div id="game-container"></div>
@@ -30,6 +32,13 @@
         <span class="label">DRIFT REP</span>
         <span id="hud-total-drift" class="value mono">0</span>
       </div>
+    </div>
+
+    <!-- Mobile quick utility buttons (Camera / Reset / Audio) -->
+    <div id="mobile-actions" class="mobile-actions">
+      <button type="button" id="btn-cam" class="mobile-util-btn" aria-label="Switch Camera">CAM</button>
+      <button type="button" id="btn-reset" class="mobile-util-btn" aria-label="Reset Car">RST</button>
+      <button type="button" id="btn-audio" class="mobile-util-btn" aria-label="Toggle Audio">SFX</button>
     </div>
 
     <div id="drift-banner" class="drift-banner hidden">
@@ -98,6 +107,24 @@
         </div>
       </div>
     </div>
+
+    <!-- Multi-Touch Mobile Racing Controls (auto-shown on touch / narrow screens) -->
+    <div id="touch-controls" class="touch-controls">
+      <div class="touch-left">
+        <button type="button" class="touch-btn steer-btn" data-control="left" aria-label="Steer Left">◀</button>
+        <button type="button" class="touch-btn steer-btn" data-control="right" aria-label="Steer Right">▶</button>
+      </div>
+      <div class="touch-right">
+        <div class="touch-right-top">
+          <button type="button" class="touch-btn nos-btn" data-control="nos" aria-label="Nitrous Boost">N2O</button>
+          <button type="button" class="touch-btn drift-btn" data-control="drift" aria-label="Handbrake Drift">DRIFT</button>
+        </div>
+        <div class="touch-right-bottom">
+          <button type="button" class="touch-btn brake-btn" data-control="brake" aria-label="Brake or Reverse">BRK</button>
+          <button type="button" class="touch-btn gas-btn" data-control="throttle" aria-label="Throttle">GAS</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Start / Finish Overlay (NFS Underground / Carbon Showcase Layout) -->
@@ -130,6 +157,9 @@
         <div><kbd>N</kbd> / <kbd>E</kbd> Nitrous Boost (N2O)</div>
         <div><kbd>C</kbd> Camera • <kbd>M</kbd> Audio</div>
       </div>
+      <div class="mobile-controls-hint">
+        Touch Controls: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> Pedals • <strong>DRIFT</strong> Slide • <strong>N2O</strong> Boost
+      </div>
 
       <button id="start-btn" class="start-btn">IGNITE TOUGE RACE</button>
 
@@ -140,6 +170,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/game.js"></script>
+  <script type="module" src="./static/game.js"></script>
 </body>
 </html>

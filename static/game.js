@@ -1,5 +1,5 @@
-import * as THREE from '/static/vendor/three.module.min.js';
-import { createInitialDCar } from '/static/cars.js';
+import * as THREE from './vendor/three.module.min.js';
+import { createInitialDCar } from './cars.js';
 
 // ============================================================================
 // Initial D Touge Drift — Three.js 3D Racing & Drift Game
@@ -1891,27 +1891,67 @@ function computeGearRpm(speedMetersPerSec) {
   return { kmh, gear, rpmNorm };
 }
 
-async function fetchLeaderboard() {
+const LOCAL_LB_KEY = 'akina_touge_leaderboard_v1';
+const IS_STATIC_HOST = window.location.hostname.endsWith('.github.io');
+
+function loadLocalLeaderboard() {
   try {
-    const res = await fetch('/api/leaderboard');
-    const data = await res.json();
-    renderLeaderboard(data.entries || []);
+    const raw = window.localStorage.getItem(LOCAL_LB_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    LEADERBOARD_EL.textContent = 'No records yet.';
+    return [];
+  }
+}
+
+function saveLocalLeaderboard(entry) {
+  const entries = loadLocalLeaderboard();
+  entries.push(entry);
+  entries.sort((a, b) => (b.driftScore || 0) - (a.driftScore || 0) || (a.raceTime || 9999) - (b.raceTime || 9999));
+  const top = entries.slice(0, 10);
+  try {
+    window.localStorage.setItem(LOCAL_LB_KEY, JSON.stringify(top));
+  } catch {
+    // Ignore private-browsing storage quota errors
+  }
+  return top;
+}
+
+async function fetchLeaderboard() {
+  if (IS_STATIC_HOST) {
+    renderLeaderboard(loadLocalLeaderboard());
+    return;
+  }
+  try {
+    const res = await fetch('./api/leaderboard');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!Array.isArray(data.entries)) throw new Error('Invalid leaderboard payload');
+    renderLeaderboard(data.entries);
+  } catch {
+    // Static hosting fallback (GitHub Pages): persist records locally in browser
+    renderLeaderboard(loadLocalLeaderboard());
   }
 }
 
 async function submitScore(driver, driftScore, timeSec, position) {
+  const entry = { driver, driftScore, raceTime: Number(timeSec.toFixed(2)), position };
+  if (IS_STATIC_HOST) {
+    renderLeaderboard(saveLocalLeaderboard(entry));
+    return;
+  }
   try {
-    const res = await fetch('/api/leaderboard', {
+    const res = await fetch('./api/leaderboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ driver, driftScore, raceTime: timeSec, position }),
+      body: JSON.stringify(entry),
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    renderLeaderboard(data.entries || []);
+    if (!Array.isArray(data.entries)) throw new Error('Invalid leaderboard payload');
+    renderLeaderboard(data.entries);
   } catch {
-    // Ignore transient network errors
+    renderLeaderboard(saveLocalLeaderboard(entry));
   }
 }
 
@@ -1936,14 +1976,40 @@ function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+function resetPlayerToTrack() {
+  if (!player || !track) return;
+  const p = track.getPoint(player.trackIndex);
+  player.x = p.x;
+  player.y = p.y;
+  player.z = p.z;
+  player.heading = Math.atan2(p.tx, p.tz);
+  player.vx = 0;
+  player.vz = 0;
+  player.angularVel = 0;
+  player.driftCombo = 0;
+}
+
 function setupInput() {
+  const kbState = { throttle: false, brake: false, left: false, right: false, drift: false, nos: false };
+  const touchState = { throttle: false, brake: false, left: false, right: false, drift: false, nos: false };
+
+  const syncCombinedInput = () => {
+    keys.throttle = kbState.throttle || touchState.throttle;
+    keys.brake = kbState.brake || touchState.brake;
+    keys.left = kbState.left || touchState.left;
+    keys.right = kbState.right || touchState.right;
+    keys.drift = kbState.drift || touchState.drift;
+    keys.nos = kbState.nos || touchState.nos;
+  };
+
   const setKey = (code, down) => {
-    if (code === 'KeyW' || code === 'ArrowUp') keys.throttle = down;
-    if (code === 'KeyS' || code === 'ArrowDown') keys.brake = down;
-    if (code === 'KeyA' || code === 'ArrowLeft') keys.left = down;
-    if (code === 'KeyD' || code === 'ArrowRight') keys.right = down;
-    if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') keys.drift = down;
-    if (code === 'KeyN' || code === 'KeyE') keys.nos = down;
+    if (code === 'KeyW' || code === 'ArrowUp') kbState.throttle = down;
+    if (code === 'KeyS' || code === 'ArrowDown') kbState.brake = down;
+    if (code === 'KeyA' || code === 'ArrowLeft') kbState.left = down;
+    if (code === 'KeyD' || code === 'ArrowRight') kbState.right = down;
+    if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') kbState.drift = down;
+    if (code === 'KeyN' || code === 'KeyE') kbState.nos = down;
+    syncCombinedInput();
   };
 
   window.addEventListener('keydown', (e) => {
@@ -1955,17 +2021,8 @@ function setupInput() {
 
     if (e.code === 'KeyC' && raceState === 'racing') {
       cameraMode = (cameraMode + 1) % 3;
-    } else if (e.code === 'KeyR' && raceState === 'racing' && player) {
-      // Snap player cleanly back to centerline at current track index
-      const p = track.getPoint(player.trackIndex);
-      player.x = p.x;
-      player.y = p.y;
-      player.z = p.z;
-      player.heading = Math.atan2(p.tx, p.tz);
-      player.vx = 0;
-      player.vz = 0;
-      player.angularVel = 0;
-      player.driftCombo = 0;
+    } else if (e.code === 'KeyR' && raceState === 'racing') {
+      resetPlayerToTrack();
     } else if (e.code === 'KeyM') {
       soundEnabled = !soundEnabled;
     } else if (e.code === 'Enter' && raceState !== 'racing') {
@@ -1975,8 +2032,103 @@ function setupInput() {
 
   window.addEventListener('keyup', (e) => setKey(e.code, false));
   window.addEventListener('blur', () => {
-    keys.throttle = keys.brake = keys.left = keys.right = keys.drift = keys.nos = false;
+    for (const k of Object.keys(kbState)) {
+      kbState[k] = false;
+      touchState[k] = false;
+    }
+    syncCombinedInput();
   });
+
+  // Multi-touch mobile controls (supports sliding left<->right & pressing gas+drift/N2O together!)
+  const touchRoot = document.getElementById('touch-controls');
+  const touchButtons = touchRoot ? Array.from(touchRoot.querySelectorAll('[data-control]')) : [];
+
+  const updateTouchButtonsVisual = () => {
+    for (const btn of touchButtons) {
+      const ctrl = btn.dataset.control;
+      btn.classList.toggle('active', Boolean(touchState[ctrl]));
+    }
+  };
+
+  const applyTouches = (touchList) => {
+    for (const k of Object.keys(touchState)) touchState[k] = false;
+    for (let i = 0; i < touchList.length; i++) {
+      const t = touchList[i];
+      const el = document.elementFromPoint(t.clientX, t.clientY);
+      const btn = el ? el.closest('[data-control]') : null;
+      if (btn && btn.dataset.control in touchState) {
+        touchState[btn.dataset.control] = true;
+      }
+    }
+    syncCombinedInput();
+    updateTouchButtonsVisual();
+  };
+
+  if (touchRoot) {
+    const onTouch = (e) => {
+      e.preventDefault();
+      document.body.classList.add('touch-active');
+      audio.init();
+      applyTouches(e.touches);
+    };
+    touchRoot.addEventListener('touchstart', onTouch, { passive: false });
+    touchRoot.addEventListener('touchmove', onTouch, { passive: false });
+    touchRoot.addEventListener('touchend', onTouch, { passive: false });
+    touchRoot.addEventListener('touchcancel', onTouch, { passive: false });
+
+    // Mouse/pointer fallback so mobile emulation & stylus work cleanly too
+    for (const btn of touchButtons) {
+      const ctrl = btn.dataset.control;
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') return;
+        e.preventDefault();
+        audio.init();
+        touchState[ctrl] = true;
+        syncCombinedInput();
+        updateTouchButtonsVisual();
+      });
+      const releasePointer = (e) => {
+        if (e.pointerType === 'touch') return;
+        touchState[ctrl] = false;
+        syncCombinedInput();
+        updateTouchButtonsVisual();
+      };
+      btn.addEventListener('pointerup', releasePointer);
+      btn.addEventListener('pointerleave', releasePointer);
+      btn.addEventListener('pointercancel', releasePointer);
+    }
+  }
+
+  // Reveal touch controls automatically on first touch anywhere on touchscreens
+  window.addEventListener(
+    'touchstart',
+    () => {
+      document.body.classList.add('touch-active');
+    },
+    { once: true, passive: true }
+  );
+
+  // Mobile utility buttons (CAM / RST / SFX)
+  const btnCam = document.getElementById('btn-cam');
+  const btnReset = document.getElementById('btn-reset');
+  const btnAudio = document.getElementById('btn-audio');
+  if (btnCam) {
+    btnCam.addEventListener('click', () => {
+      if (raceState === 'racing') cameraMode = (cameraMode + 1) % 3;
+    });
+  }
+  if (btnReset) {
+    btnReset.addEventListener('click', () => {
+      if (raceState === 'racing') resetPlayerToTrack();
+    });
+  }
+  if (btnAudio) {
+    btnAudio.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      btnAudio.textContent = soundEnabled ? 'SFX' : 'MUTE';
+      btnAudio.classList.toggle('muted', !soundEnabled);
+    });
+  }
 
   START_BTN.addEventListener('click', startRace);
 }
@@ -2580,9 +2732,23 @@ async function init() {
   };
   resizeSpeedCanvas();
 
-  // Fetch Initial D Mount Akina track spline & rival configs from HTTP server
-  const res = await fetch('/api/track');
-  const trackData = await res.json();
+  // Fetch Mount Akina track spline & rival configs (live Rust/Python API with static GitHub Pages fallback)
+  let trackData = null;
+  const trackUrls = IS_STATIC_HOST ? ['./static/track.json'] : ['./api/track', './static/track.json'];
+  for (const url of trackUrls) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        trackData = await res.json();
+        break;
+      }
+    } catch {
+      // Fall through to static track bundle
+    }
+  }
+  if (!trackData) {
+    throw new Error('Unable to load track data');
+  }
   track = new TougeTrack(trackData);
 
   // Setup Three.js Renderer (ACES Filmic tone mapping + midnight reflection environment map)

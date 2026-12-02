@@ -1,4 +1,4 @@
-import * as THREE from '/static/vendor/three.module.min.js';
+import * as THREE from './vendor/three.module.min.js';
 
 // ============================================================================
 // Authentic Initial D 3D Car Models (AE86, FD3S, FC3S, BNR32)

@@ -11,7 +11,13 @@ An Initial D × Need for Speed–inspired 3D web drifting and car racing game bu
   - **Nissan Skyline GT-R (BNR32)** (Nakazato — Black Pearl 3-box notchback with fixed headlights, visible intercooler & `GT-R` grille badge, quad round afterburner taillights, and `妙義 NightKids` decals)
 - **Physics-Based AI & Solid OBB Collisions**: Precomputed curvature & backward-braking speed profiles, dynamic hairpin look-ahead, inside-apex racing lines, car-to-car overtaking avoidance, distinct grip vs. drift styles, and exact 2D Oriented Bounding Box (OBB SAT) collisions with bounce, scrape friction, yaw deflection, sparks, and camera shake.
 - **Nitrous Boost & Multi-Layer Audio**: Drift-charged **N2O Nitrous** (`N` / `E`) with FOV surge and speed-lines, plus a waveshaped Web Audio combustion synth with gear-shift turbo BOV flutter, high-speed wind/road rush, dual-band tire screech, and impact SFX.
+- **Mobile Touch Support & GitHub Pages Static Fallback**: Multi-touch on-screen racing controls (`◀ ▶` steer, `GAS`, `BRK`, `DRIFT`, `N2O`, plus `CAM` / `RST` / `SFX`), responsive portrait/landscape mobile HUD, and automatic fallback to `static/track.json` + browser `localStorage` leaderboard when hosted statically on GitHub Pages.
 - **Dual Zero-Dependency Backends (Rust & Python)**: Both `src/main.rs` and `server.py` expose identical `/api/track`, `/api/leaderboard`, and `/api/health` endpoints with thread-safe `leaderboard.json` persistence (override path via `LEADERBOARD_PATH`).
+
+---
+
+## Play Online (GitHub Pages — Desktop & Mobile)
+Open **https://jasn9.github.io/akina-touge-drift/** directly in any desktop or mobile browser (no server needed; uses `static/track.json` and local browser leaderboard storage).
 
 ---
 
