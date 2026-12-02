@@ -819,13 +819,13 @@ function addWheelArchFlares(parent, { x, frontZ, rearZ, radius = 0.40, mat }) {
 }
 
 function addGroundLighting(root, modelId, isPlayer) {
-  // Car root sits flush on asphalt (y + 0.04 in world space), so offsets are small & crisp!
+  // Grounded ambient-occlusion contact shadow directly under the chassis (no flashy neon underglow!)
   const shadowMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2.55, 5.05),
     new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.76,
       depthWrite: false,
     })
   );
@@ -833,54 +833,29 @@ function addGroundLighting(root, modelId, isPlayer) {
   shadowMesh.position.set(0, 0.015, 0);
   root.add(shadowMesh);
 
-  const underglowColors = {
-    ae86: 0x32e0ff,
-    fd3s: 0xffb300,
-    fc3s: 0x86c8ff,
-    r32: 0xff223c,
-    gt86: 0xff2842,
-    r35: 0xe62030,
-    a110: 0x2a94ff,
-    cayman: 0xb8d4ff,
-  };
-  const underglowMat = new THREE.MeshBasicMaterial({
-    map: createRadialGlowTexture(),
-    color: underglowColors[modelId] || 0x32e0ff,
-    transparent: true,
-    opacity: isPlayer ? 0.30 : 0.20,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const underglowMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 5.2), underglowMat);
-  underglowMesh.rotation.x = -Math.PI / 2;
-  underglowMesh.position.set(0, 0.022, 0);
-  root.add(underglowMesh);
-
+  // Subtle realistic warm-white headlight road projection (Night & Sunset only)
   const poolMat = new THREE.MeshBasicMaterial({
     map: createHeadlightPoolTexture(),
     transparent: true,
-    opacity: isPlayer ? 0.58 : 0.36,
+    opacity: isPlayer ? 0.48 : 0.28,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 17.5), poolMat);
+  const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 16.5), poolMat);
   poolMesh.rotation.x = -Math.PI / 2;
-  poolMesh.position.set(0, 0.036, 10.1);
+  poolMesh.position.set(0, 0.032, 9.6);
   root.add(poolMesh);
 
   return {
     setNightLights(mode) {
-      // Disable headlight beams & neon underglow in bright daytime; soft at sunset; full at night
       const isDay = mode === 'day';
       const isSunset = mode === 'sunset';
       poolMesh.visible = !isDay;
-      underglowMesh.visible = !isDay;
+      shadowMesh.material.opacity = isDay ? 0.62 : isSunset ? 0.68 : 0.80;
       if (isSunset) {
-        poolMat.opacity = isPlayer ? 0.28 : 0.16;
-        underglowMat.opacity = isPlayer ? 0.14 : 0.08;
+        poolMat.opacity = isPlayer ? 0.22 : 0.12;
       } else if (!isDay) {
-        poolMat.opacity = isPlayer ? 0.58 : 0.36;
-        underglowMat.opacity = isPlayer ? 0.28 : 0.18;
+        poolMat.opacity = isPlayer ? 0.48 : 0.28;
       }
     },
   };
@@ -2186,6 +2161,14 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
       parts = buildAE86(tiltGroup, root);
       break;
   }
+
+  // Enable real-time directional shadows on opaque chassis & wheel meshes for grounded GTA/NFS realism
+  root.traverse((obj) => {
+    if (obj.isMesh && obj.material && !obj.material.transparent) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
 
   return {
     root,

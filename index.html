@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" content="#04070f" />
-  <title>Akina Touge Drift — Need for Speed Touge Edition</title>
+  <meta name="theme-color" content="#0d1015" />
+  <title>Akina Touge — Mountain Racing</title>
   <link rel="stylesheet" href="./static/style.css" />
 </head>
 <body>
@@ -13,11 +13,12 @@
   <canvas id="speed-lines"></canvas>
   <div id="nos-vignette"></div>
 
-  <!-- Live Need-for-Speed Style Racing HUD -->
+  <!-- Clean, Minimal GTA V / NFS Inspired Racing HUD -->
   <div id="hud" class="hidden">
+    <!-- Top-Left: Unified Minimal Race Strip -->
     <div class="hud-top-left">
       <div class="stat-pill position-pill">
-        <span class="label">POSITION</span>
+        <span class="label">POS</span>
         <span id="hud-pos" class="value">1<small>/4</small></span>
       </div>
       <div class="stat-pill">
@@ -25,66 +26,66 @@
         <span id="hud-lap" class="value mono">1<small>/2</small></span>
       </div>
       <div class="stat-pill grade-pill uphill" id="hud-grade-pill">
-        <span class="label" id="hud-grade-lbl">UPHILL ⬆</span>
-        <span id="hud-grade" class="value mono">+5.2<small>%</small></span>
+        <span class="label" id="hud-grade-lbl">UPHILL</span>
+        <span id="hud-grade" class="value mono">+2.0<small>%</small></span>
       </div>
       <div class="stat-pill">
         <span class="label">TIME</span>
         <span id="hud-time" class="value mono">00:00.00</span>
       </div>
       <div class="stat-pill score-pill">
-        <span class="label">DRIFT REP</span>
+        <span class="label">DRIFT</span>
         <span id="hud-total-drift" class="value mono">0</span>
       </div>
     </div>
 
-    <!-- Mobile quick utility buttons (Camera / Theme / Reset / Audio) -->
+    <!-- Compact Sector / Death Area Fog Indicator -->
+    <div id="sector-alert" class="sector-alert hidden">
+      <span id="sector-alert-tag" class="sector-tag">SECTOR 1</span>
+      <span id="sector-alert-text" class="sector-text">Akina Uphill</span>
+    </div>
+
+    <!-- Mobile quick utility buttons (Camera / Sky / Reset / Audio) -->
     <div id="mobile-actions" class="mobile-actions">
       <button type="button" id="btn-cam" class="mobile-util-btn" aria-label="Switch Camera">CAM</button>
-      <button type="button" id="btn-theme-quick" class="mobile-util-btn" aria-label="Switch Sky Theme">SKY</button>
+      <button type="button" id="btn-theme-quick" class="mobile-util-btn" aria-label="Switch Sky Theme">DAY</button>
       <button type="button" id="btn-reset" class="mobile-util-btn" aria-label="Reset Car">RST</button>
       <button type="button" id="btn-audio" class="mobile-util-btn" aria-label="Toggle Audio">SFX</button>
     </div>
 
-    <!-- Sector / MF Ghost Death Area Volcanic Fog Alert -->
-    <div id="sector-alert" class="sector-alert hidden">
-      <span id="sector-alert-tag" class="sector-tag">SECTOR 2</span>
-      <span id="sector-alert-text" class="sector-text">SUMMIT RIDGE</span>
-    </div>
-
+    <!-- Understated Active Drift Readout -->
     <div id="drift-banner" class="drift-banner hidden">
-      <div class="drift-header">
-        <span class="drift-title">CANYON DRIFT</span>
-        <span id="drift-mult" class="drift-mult">x1</span>
-      </div>
-      <div class="drift-meta">
-        <span id="drift-combo" class="drift-combo mono">+0</span>
-        <span id="drift-angle" class="drift-angle">0°</span>
-      </div>
+      <span class="drift-title">DRIFT</span>
+      <span id="drift-combo" class="drift-combo mono">+0</span>
+      <span id="drift-mult" class="drift-mult">×1</span>
+      <span id="drift-angle" class="drift-angle mono">0°</span>
     </div>
 
+    <!-- Top-Right: Clean Race Standings (Desktop) + GPS Minimap (Bottom-Left Desktop / Top-Right Mobile) -->
     <div class="hud-top-right">
-      <div class="minimap-box">
-        <canvas id="minimap" width="184" height="184"></canvas>
-        <div id="minimap-label" class="minimap-label">MT. AKINA • UPHILL &amp; DOWNHILL</div>
-      </div>
       <div id="standings" class="standings-card"></div>
+    </div>
+
+    <div class="gps-radar-wrap">
+      <div class="minimap-box">
+        <canvas id="minimap" width="172" height="172"></canvas>
+        <div id="minimap-label" class="minimap-label">MT. AKINA CIRCUIT</div>
+      </div>
     </div>
 
     <div class="hud-bottom-left">
       <div class="controls-bar">
-        <span><kbd>W</kbd>/<kbd>↑</kbd> Throttle</span>
-        <span><kbd>S</kbd>/<kbd>↓</kbd> Brake</span>
-        <span><kbd>A</kbd><kbd>D</kbd> Steer</span>
+        <span><kbd>WASD</kbd> Drive</span>
         <span><kbd>SPACE</kbd> Drift</span>
-        <span><kbd>N</kbd>/<kbd>E</kbd> Nitrous</span>
+        <span><kbd>N</kbd> Boost</span>
         <span><kbd>C</kbd> Cam</span>
-        <span><kbd>T</kbd> Theme</span>
+        <span><kbd>T</kbd> Time</span>
         <span><kbd>R</kbd> Reset</span>
         <span><kbd>M</kbd> Audio</span>
       </div>
     </div>
 
+    <!-- Bottom-Right: Minimalist Floating Motorsport Speedometer -->
     <div class="hud-bottom-right">
       <div class="cluster">
         <div class="telemetry-col">
@@ -114,7 +115,7 @@
           <div class="tach-center">
             <div id="hud-speed" class="speed-num mono">0</div>
             <div class="speed-unit">KM/H</div>
-            <div class="gear-pill">G<span id="hud-gear">1</span></div>
+            <div class="gear-pill"><span id="hud-gear">1</span></div>
           </div>
         </div>
       </div>
@@ -139,42 +140,42 @@
     </div>
   </div>
 
-  <!-- Start / Finish Overlay (Initial D & MF Ghost Showcase) -->
+  <!-- Minimalist Grounded Start / Finish Menu Overlay -->
   <div id="overlay" class="overlay">
     <div class="modal">
-      <div id="overlay-badge" class="badge">INITIAL D × MF GHOST • MOUNTAIN CIRCUIT</div>
-      <h1 id="overlay-title">AKINA TOUGE DRIFT</h1>
+      <div id="overlay-badge" class="badge">INITIAL D • MT. AKINA CIRCUIT</div>
+      <h1 id="overlay-title">AKINA TOUGE</h1>
       <p id="overlay-subtitle" class="subtitle">
-        Climb 118m uphill, cross the mountain crest, and plunge down the hairpins in Takumi's <strong>AE86 Trueno</strong> — or switch to <strong>MF Ghost</strong> in Kanata's <strong>#86 GT86</strong>!
+        <strong>AE86 Trueno</strong> vs. RX-7 FD, RX-7 FC &amp; GT-R R32. 2 laps climbing 118m uphill and descending the Akina hairpins.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
         <div class="summary-grid">
           <div><span class="label">FINISH</span><strong id="sum-pos">1st</strong></div>
-          <div><span class="label">RACE TIME</span><strong id="sum-time" class="mono">00:00.00</strong></div>
-          <div><span class="label">DRIFT REP</span><strong id="sum-drift" class="mono">0</strong></div>
+          <div><span class="label">TIME</span><strong id="sum-time" class="mono">00:00.00</strong></div>
+          <div><span class="label">DRIFT</span><strong id="sum-drift" class="mono">0</strong></div>
         </div>
       </div>
 
-      <!-- Series / Game Mode Selector: Initial D vs MF Ghost -->
+      <!-- Series Selector -->
       <div class="selector-label">RACE SERIES</div>
       <div class="route-selector" role="group" aria-label="Race Series Mode">
         <button type="button" id="btn-mode-initiald" class="route-btn active" data-series="initiald">
-          <span class="route-title">INITIAL D</span>
+          <span class="route-title">Initial D</span>
           <span class="route-meta">AE86 • FD3S • FC3S • R32</span>
         </button>
         <button type="button" id="btn-mode-mfg" class="route-btn" data-series="mfg">
-          <span class="route-title">MF GHOST</span>
+          <span class="route-title">MF Ghost</span>
           <span class="route-meta">#86 GT86 • R35 • A110 • 718</span>
         </button>
       </div>
 
-      <!-- Background Sky & Lighting Theme Selector -->
+      <!-- Time of Day Selector -->
       <div class="selector-label">TIME OF DAY</div>
       <div class="theme-selector" role="group" aria-label="Background Theme">
-        <button type="button" id="btn-theme-day" class="theme-btn" data-theme="day">☀ DAY</button>
-        <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">🌅 SUNSET</button>
-        <button type="button" id="btn-theme-night" class="theme-btn active" data-theme="night">🌙 NIGHT</button>
+        <button type="button" id="btn-theme-day" class="theme-btn active" data-theme="day">Day</button>
+        <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Sunset</button>
+        <button type="button" id="btn-theme-night" class="theme-btn" data-theme="night">Night</button>
       </div>
 
       <div class="driver-row">
@@ -183,21 +184,21 @@
       </div>
 
       <div class="controls-grid">
-        <div><kbd>W</kbd> / <kbd>↑</kbd> Throttle</div>
-        <div><kbd>S</kbd> / <kbd>↓</kbd> Brake / Reverse</div>
-        <div><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd> Steer</div>
-        <div><kbd>SPACE</kbd> Handbrake Drift</div>
-        <div><kbd>N</kbd> / <kbd>E</kbd> Nitrous Boost (N2O)</div>
-        <div><kbd>C</kbd> Cam • <kbd>T</kbd> Sky • <kbd>M</kbd> Audio</div>
+        <div><kbd>W</kbd>/<kbd>S</kbd> Gas &amp; Brake</div>
+        <div><kbd>A</kbd>/<kbd>D</kbd> Steer</div>
+        <div><kbd>SPACE</kbd> Drift</div>
+        <div><kbd>N</kbd> Boost</div>
+        <div><kbd>C</kbd> Camera</div>
+        <div><kbd>T</kbd> Time • <kbd>M</kbd> Audio</div>
       </div>
       <div class="mobile-controls-hint">
-        Touch Controls: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> Pedals • <strong>DRIFT</strong> Slide • <strong>N2O</strong> Boost
+        Touch: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> • <strong>DRIFT</strong> • <strong>N2O</strong>
       </div>
 
-      <button id="start-btn" class="start-btn">IGNITE INITIAL D RACE</button>
+      <button id="start-btn" class="start-btn">START RACE</button>
 
       <div class="leaderboard-box">
-        <div class="lb-title">MOUNTAIN CIRCUIT LEADERBOARD</div>
+        <div class="lb-title">BEST RUNS</div>
         <div id="leaderboard-list" class="lb-list">Loading...</div>
       </div>
     </div>
