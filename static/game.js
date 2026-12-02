@@ -1033,11 +1033,45 @@ function buildEnvironment(scene, track, renderer) {
   }
   scene.add(bridgeGroup);
 
+  const pts = track.basePoints;
+  const n = pts.length;
+  const isLoop = track.isLoop;
+  const halfW = track.halfWidth;
+  const segCount = isLoop ? n : n - 1;
+
+  // Road-corridor clearance helpers so NO mountain spur, tree, boulder, or bush can ever clip onto the asphalt!
+  const findNearestRoad = (wx, wz) => {
+    let bestD2 = Infinity;
+    let bestY = 0;
+    for (let j = 0; j < n; j++) {
+      const p = pts[j];
+      const dx = wx - p.x;
+      const dz = wz - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestY = p.y;
+      }
+    }
+    return { dist: Math.sqrt(bestD2), roadY: bestY };
+  };
+
+  const isClearOfRoad = (wx, wz, minClearance) => {
+    const min2 = minClearance * minClearance;
+    for (let j = 0; j < n; j++) {
+      const p = pts[j];
+      const dx = wx - p.x;
+      const dz = wz - p.z;
+      if (dx * dx + dz * dz < min2) return false;
+    }
+    return true;
+  };
+
   // Rugged ridged-multifractal alpine mountain peaks: cedar foothills -> craggy granite ridges -> sunlit scree -> Fuji snow cap!
-  const createMountainGeometry = (radius, height, seed = 1, isVolcano = false, simple = false) => {
+  const createMountainGeometry = (radius, height, seed = 1, isVolcano = false, simple = false, worldX = 0, worldY = 0, worldZ = 0) => {
     const radialSegs = simple ? 14 : 28;
     const heightSegs = simple ? 5 : 14;
-    const geo = new THREE.CylinderGeometry(isVolcano ? radius * 0.08 : radius * 0.015, radius, height, radialSegs, heightSegs, false);
+    const geo = new THREE.CylinderGeometry(isVolcano ? radius * 0.08 : radius * 0.055, radius, height, radialSegs, heightSegs, false);
     const pos = geo.attributes.position;
     const colors = simple ? null : new Float32Array(pos.count * 3);
     const cFoothill = new THREE.Color(0x4d6f41);
@@ -1055,23 +1089,42 @@ function buildEnvironment(scene, track, renderer) {
       const ang = Math.atan2(vz, vx);
       const r = Math.hypot(vx, vz);
 
-      // Ridged multifractal alpine spurs & steep rocky gullies (eliminates smooth dome hills!)
+      // Ridged multifractal alpine spurs & steep rocky gullies (natural rugged Japanese mountain profile!)
       const spur1 = 1 - Math.abs(Math.sin(ang * 2.5 + seed * 1.4));
       const spur2 = 1 - Math.abs(Math.cos(ang * 4.5 - seed * 2.1 + t * 1.4));
-      const crag = Math.sin(ang * 9 + t * 7.5 + seed * 3.1) * 0.055;
+      const crag = Math.sin(ang * 9 + t * 7.5 + seed * 3.1) * 0.045;
       const ridgeWave = isVolcano
         ? 0.08 * Math.sin(ang * 4 + seed) * (1 - t * 0.5) + 0.03 * Math.cos(ang * 7 - t * 4)
-        : (spur1 - 0.45) * 0.34 * (1 - t * 0.35) + (spur2 - 0.45) * 0.18 * (1 - t * 0.25) + crag;
+        : (spur1 - 0.45) * 0.28 * (1 - t * 0.35) + (spur2 - 0.45) * 0.16 * (1 - t * 0.25) + crag;
 
-      // Concave alpine slope profile (steep jagged summit spire flaring into broad forested base!)
       const bell = isVolcano
         ? Math.pow(1 - t * 0.90, 1.38)
-        : Math.pow(1 - t * 0.95, 1.18);
+        : Math.pow(1 - t * 0.92, 1.02);
       const targetR = r > 0.001 ? radius * bell * (1 + ridgeWave) : 0;
       const scale = r > 0.001 ? targetR / r : 1;
-      // Subtle rocky shoulder ledges + asymmetric ridge crest
-      const yCrag = isVolcano ? 0 : (spur1 * 0.055 + Math.sin(t * 14 + seed) * 0.014) * height * (1 - Math.abs(t - 0.55));
-      pos.setXYZ(i, vx * scale, vy + yCrag, vz * scale);
+      const yCrag = isVolcano ? 0 : (spur1 * 0.05 + Math.sin(t * 14 + seed) * 0.012) * height * (1 - Math.abs(t - 0.55));
+      let fx = vx * scale;
+      let fy = vy + yCrag;
+      let fz = vz * scale;
+
+      // Guarantee ZERO mountain terrain ever intrudes onto or blocks the road corridor!
+      if (!simple) {
+        const nearest = findNearestRoad(worldX + fx, worldZ + fz);
+        const safeOuter = halfW + 34;
+        if (nearest.dist < safeOuter) {
+          const safeInner = halfW + 16;
+          const u = clamp((nearest.dist - safeInner) / (safeOuter - safeInner), 0, 1);
+          const smooth = u * u * (3 - 2 * u);
+          const maxWorldY = nearest.roadY - 6.0;
+          const curWorldY = worldY + fy;
+          if (curWorldY > maxWorldY) {
+            const clampedWorldY = maxWorldY + (curWorldY - maxWorldY) * smooth;
+            fy = clampedWorldY - worldY;
+          }
+        }
+      }
+
+      pos.setXYZ(i, fx, fy, fz);
 
       if (colors) {
         if (isVolcano) {
@@ -1085,9 +1138,8 @@ function buildEnvironment(scene, track, renderer) {
             tmp.copy(cFoothill).lerp(cForest, t / 0.32);
           }
         } else {
-          // Expose weathered granite rock along sharp spurs & upper alpine crags!
-          const rockVein = clamp((t - 0.26) / 0.46 + Math.max(0, spur1 - 0.48) * 1.65 + Math.max(0, spur2 - 0.52) * 0.9, 0, 0.92);
-          const sunCrest = clamp((t - 0.62) * 2.1 + Math.max(0, spur1 - 0.65) * 1.4, 0, 0.58);
+          const rockVein = clamp((t - 0.28) / 0.44 + Math.max(0, spur1 - 0.48) * 1.55 + Math.max(0, spur2 - 0.52) * 0.85, 0, 0.90);
+          const sunCrest = clamp((t - 0.62) * 2.0 + Math.max(0, spur1 - 0.65) * 1.3, 0, 0.55);
           tmp.copy(cFoothill).lerp(cForest, clamp(t * 1.15, 0, 1)).lerp(cCliff, rockVein).lerp(cSunRock, sunCrest);
         }
         colors[i * 3] = tmp.r;
@@ -1107,11 +1159,11 @@ function buildEnvironment(scene, track, renderer) {
   });
 
   const centralMassif = [
-    // Main Akina / Hakone central rugged mountain massif rising inside the loop!
-    { x: 5, y: 84, z: 650, r: 245, h: 255, seed: 1.2 },
-    { x: -28, y: 66, z: 865, r: 210, h: 205, seed: 2.5 },
-    { x: 52, y: 54, z: 455, r: 195, h: 182, seed: 3.8 },
-    { x: -42, y: 42, z: 320, r: 165, h: 148, seed: 4.9 },
+    // Main Akina / Hakone central rugged mountain massif positioned cleanly inside the circuit loop!
+    { x: 14, y: 74, z: 665, r: 196, h: 215, seed: 1.2 },
+    { x: -16, y: 60, z: 880, r: 175, h: 185, seed: 2.5 },
+    { x: 18, y: 48, z: 495, r: 138, h: 155, seed: 3.8 },
+    { x: -64, y: 36, z: 365, r: 96, h: 118, seed: 4.9 },
     // Distant iconic Mt. Fuji snow-capped volcanic cone + surrounding Hakone/Haruna ridge range
     { x: cx - 920, y: 155, z: cz + 780, r: 580, h: 430, seed: 0.7, volcano: true },
     { x: cx - 780, y: 95, z: 120, r: 390, h: 280, seed: 5.4 },
@@ -1122,7 +1174,7 @@ function buildEnvironment(scene, track, renderer) {
   ];
 
   for (const m of centralMassif) {
-    const peak = new THREE.Mesh(createMountainGeometry(m.r, m.h, m.seed, Boolean(m.volcano)), mountainMat);
+    const peak = new THREE.Mesh(createMountainGeometry(m.r, m.h, m.seed, Boolean(m.volcano), false, m.x, m.y, m.z), mountainMat);
     peak.position.set(m.x, m.y, m.z);
     scene.add(peak);
   }
@@ -1141,11 +1193,6 @@ function buildEnvironment(scene, track, renderer) {
   }
 
   // ---- Build Continuous Closed-Loop Weathered PBR Road Ribbon + Textured Hillside Embankments + Steel Guardrails ----
-  const pts = track.basePoints;
-  const n = pts.length;
-  const isLoop = track.isLoop;
-  const halfW = track.halfWidth;
-  const segCount = isLoop ? n : n - 1;
 
   const roadPositions = [];
   const roadUVs = [];
@@ -1435,7 +1482,7 @@ function buildEnvironment(scene, track, renderer) {
       nightLampsGroup.add(roadPool);
     }
 
-    // Lush layered Japanese cedar forest flanking the mountain road (avoiding rock-shed interior)
+    // Lush layered Japanese cedar forest flanking the mountain road (avoiding rock-shed interior & adjacent bends)
     if (i % 2 === 0) {
       for (const side of [-1, 1]) {
         if (insideShed && side === 1) continue;
@@ -1443,6 +1490,7 @@ function buildEnvironment(scene, track, renderer) {
         const offset = halfW + minTreeOff + ((i * 19 + (side > 0 ? 11 : 4)) % 18);
         const tx = p.x + r.x * offset * side;
         const tz = p.z + r.z * offset * side;
+        if (!isClearOfRoad(tx, tz, halfW + 5.8)) continue;
         const ty = p.y - 2.2 - ((offset - halfW) * 0.42);
         const s = 0.85 + ((i * 7 + (side > 0 ? 2 : 0)) % 6) * 0.14;
         const yaw = ((i * 1.37) % (Math.PI * 2));
@@ -1458,6 +1506,7 @@ function buildEnvironment(scene, track, renderer) {
         const off = halfW + 2.8 + ((i * 13 + (side > 0 ? 7 : 2)) % 9);
         const rx = p.x + r.x * off * side;
         const rz = p.z + r.z * off * side;
+        if (!isClearOfRoad(rx, rz, halfW + 2.6)) continue;
         const ry = p.y - 0.8 - (off - halfW) * 0.34;
         const sx = 1.3 + ((i * 5 + (side > 0 ? 3 : 1)) % 5) * 0.44;
         const sy = 0.9 + ((i * 3 + (side > 0 ? 1 : 4)) % 4) * 0.36;
@@ -1474,6 +1523,7 @@ function buildEnvironment(scene, track, renderer) {
         const off = halfW + 2.1 + ((i * 11 + (side > 0 ? 5 : 1)) % 4);
         const bx = p.x + r.x * off * side;
         const bz = p.z + r.z * off * side;
+        if (!isClearOfRoad(bx, bz, halfW + 1.9)) continue;
         const by = p.y - 0.15 - (off - halfW) * 0.24;
         const bs = 1.05 + ((i * 7 + (side > 0 ? 2 : 0)) % 5) * 0.24;
         bushesToPlace.push([bx, by, bz, bs, (i * 1.1) % 6.28]);
@@ -1641,6 +1691,7 @@ function buildEnvironment(scene, track, renderer) {
       const rad = m.r * bell * (0.96 + ((k * 3) % 5) * 0.025);
       const tx = m.x + Math.cos(ang) * rad;
       const tz = m.z + Math.sin(ang) * rad;
+      if (!isClearOfRoad(tx, tz, halfW + 18)) continue;
       const ty = baseY + t * m.h - 2.6;
       const s = 1.2 + ((k * 5 + mIdx) % 6) * 0.22;
       treesToPlace.push([tx, ty, tz, s, ang]);
