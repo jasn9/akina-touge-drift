@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createInitialDCar } from './cars.js';
+import { TougeAudio } from './audio.js';
 
 // ============================================================================
 // Initial D Touge Drift — Three.js 3D Racing & Drift Game
@@ -73,352 +74,6 @@ let soundEnabled = true;
 let gameMode = 'initiald'; // 'initiald' (Mt. Akina AE86) or 'mfg' (MF Ghost #86 GT86)
 let skyTheme = 'night';    // 'day', 'sunset', or 'night'
 let envCtrl = null;        // Dynamic theme & volcanic fog controller returned by buildEnvironment
-
-// ---- Audio Engine (Realistic Waveshaped Combustion + Turbo BOV + Road Rush + Dual-Band Screech + NOS) ----
-class TougeAudio {
-  constructor() {
-    this.ctx = null;
-    this.oscA = null;
-    this.oscB = null;
-    this.oscHarm = null;
-    this.intakeNoiseGain = null;
-    this.formant1 = null;
-    this.formant2 = null;
-    this.engineLowpass = null;
-    this.engineGain = null;
-    this.windFilter = null;
-    this.windGain = null;
-    this.nosFilter = null;
-    this.nosGain = null;
-    this.screechFilter1 = null;
-    this.screechFilter2 = null;
-    this.screechGain = null;
-    this.noiseBuffer = null;
-    this.pinkBuffer = null;
-    this.lastImpactTime = 0;
-    this.lastBovTime = 0;
-    this.lastGear = 1;
-    this.wasThrottle = false;
-    this.shiftCutUntil = 0;
-    this.started = false;
-  }
-
-  _makeSaturationCurve(amount = 2.4) {
-    const n = 512;
-    const curve = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const x = (i * 2) / n - 1;
-      curve[i] = Math.tanh(x * amount);
-    }
-    return curve;
-  }
-
-  init() {
-    if (this.started) return;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    try {
-      this.ctx = new AudioCtx();
-      const sr = this.ctx.sampleRate;
-
-      // White & pink-shaped noise buffers for combustion air, road rush, screech & BOV
-      const bufferSize = sr * 2;
-      this.noiseBuffer = this.ctx.createBuffer(1, bufferSize, sr);
-      this.pinkBuffer = this.ctx.createBuffer(1, bufferSize, sr);
-      const white = this.noiseBuffer.getChannelData(0);
-      const pink = this.pinkBuffer.getChannelData(0);
-      let b0 = 0, b1 = 0, b2 = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const w = Math.random() * 2 - 1;
-        white[i] = w;
-        b0 = 0.997 * b0 + w * 0.029;
-        b1 = 0.985 * b1 + w * 0.032;
-        b2 = 0.950 * b2 + w * 0.048;
-        pink[i] = clamp((b0 + b1 + b2 + w * 0.14) * 1.4, -1, 1);
-      }
-
-      // 1. Organic Waveshaped Combustion Core (detuned dual saw + octave triangle + air grit)
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this._makeSaturationCurve(2.2);
-      shaper.oversample = '2x';
-
-      // Highpass removes muddy bass boom while keeping warm mechanical exhaust body
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 155;
-      hp.Q.value = 0.7;
-
-      // Dual acoustic formants simulate exhaust manifold & ITB intake box resonance
-      this.formant1 = this.ctx.createBiquadFilter();
-      this.formant1.type = 'peaking';
-      this.formant1.frequency.value = 620;
-      this.formant1.Q.value = 1.4;
-      this.formant1.gain.value = 4.2;
-
-      this.formant2 = this.ctx.createBiquadFilter();
-      this.formant2.type = 'peaking';
-      this.formant2.frequency.value = 1650;
-      this.formant2.Q.value = 1.7;
-      this.formant2.gain.value = 3.2;
-
-      this.engineLowpass = this.ctx.createBiquadFilter();
-      this.engineLowpass.type = 'lowpass';
-      this.engineLowpass.frequency.value = 2200;
-      this.engineLowpass.Q.value = 0.9;
-
-      this.engineGain = this.ctx.createGain();
-      this.engineGain.gain.value = 0.0;
-
-      const gA = this.ctx.createGain();
-      gA.gain.value = 0.34;
-      const gB = this.ctx.createGain();
-      gB.gain.value = 0.28;
-      const gH = this.ctx.createGain();
-      gH.gain.value = 0.22;
-
-      this.oscA = this.ctx.createOscillator();
-      this.oscA.type = 'sawtooth';
-      this.oscA.frequency.value = 88;
-
-      // Slight chorus detune removes artificial static synthesizer buzz
-      this.oscB = this.ctx.createOscillator();
-      this.oscB.type = 'sawtooth';
-      this.oscB.frequency.value = 88.6;
-
-      this.oscHarm = this.ctx.createOscillator();
-      this.oscHarm.type = 'triangle';
-      this.oscHarm.frequency.value = 176;
-
-      // Air intake grit blended right into the combustion shaper
-      const intakeSrc = this.ctx.createBufferSource();
-      intakeSrc.buffer = this.pinkBuffer;
-      intakeSrc.loop = true;
-      const intakeBp = this.ctx.createBiquadFilter();
-      intakeBp.type = 'bandpass';
-      intakeBp.frequency.value = 880;
-      intakeBp.Q.value = 0.9;
-      this.intakeNoiseGain = this.ctx.createGain();
-      this.intakeNoiseGain.gain.value = 0.16;
-
-      this.oscA.connect(gA);
-      this.oscB.connect(gB);
-      this.oscHarm.connect(gH);
-      gA.connect(shaper);
-      gB.connect(shaper);
-      gH.connect(shaper);
-      intakeSrc.connect(intakeBp);
-      intakeBp.connect(this.intakeNoiseGain);
-      this.intakeNoiseGain.connect(shaper);
-
-      shaper.connect(hp);
-      hp.connect(this.formant1);
-      this.formant1.connect(this.formant2);
-      this.formant2.connect(this.engineLowpass);
-      this.engineLowpass.connect(this.engineGain);
-      this.engineGain.connect(this.ctx.destination);
-
-      this.oscA.start();
-      this.oscB.start();
-      this.oscHarm.start();
-      intakeSrc.start();
-
-      // 2. High-Speed Wet Asphalt & Wind Rush Layer
-      const windSrc = this.ctx.createBufferSource();
-      windSrc.buffer = this.pinkBuffer;
-      windSrc.loop = true;
-      this.windFilter = this.ctx.createBiquadFilter();
-      this.windFilter.type = 'bandpass';
-      this.windFilter.frequency.value = 620;
-      this.windFilter.Q.value = 0.7;
-      this.windGain = this.ctx.createGain();
-      this.windGain.gain.value = 0.0;
-      windSrc.connect(this.windFilter);
-      this.windFilter.connect(this.windGain);
-      this.windGain.connect(this.ctx.destination);
-      windSrc.start();
-
-      // 3. Nitrous / Turbo Spool Whoosh Layer
-      const nosSrc = this.ctx.createBufferSource();
-      nosSrc.buffer = this.noiseBuffer;
-      nosSrc.loop = true;
-      this.nosFilter = this.ctx.createBiquadFilter();
-      this.nosFilter.type = 'bandpass';
-      this.nosFilter.frequency.value = 2300;
-      this.nosFilter.Q.value = 2.6;
-      this.nosGain = this.ctx.createGain();
-      this.nosGain.gain.value = 0.0;
-      nosSrc.connect(this.nosFilter);
-      this.nosFilter.connect(this.nosGain);
-      this.nosGain.connect(this.ctx.destination);
-      nosSrc.start();
-
-      // 4. Dual-Band Harmonic Tire Screech (howling rubber on wet asphalt)
-      const screechSrc = this.ctx.createBufferSource();
-      screechSrc.buffer = this.noiseBuffer;
-      screechSrc.loop = true;
-      this.screechFilter1 = this.ctx.createBiquadFilter();
-      this.screechFilter1.type = 'bandpass';
-      this.screechFilter1.frequency.value = 1320;
-      this.screechFilter1.Q.value = 7.5;
-      this.screechFilter2 = this.ctx.createBiquadFilter();
-      this.screechFilter2.type = 'bandpass';
-      this.screechFilter2.frequency.value = 2120;
-      this.screechFilter2.Q.value = 9.0;
-      this.screechGain = this.ctx.createGain();
-      this.screechGain.gain.value = 0.0;
-
-      screechSrc.connect(this.screechFilter1);
-      screechSrc.connect(this.screechFilter2);
-      this.screechFilter1.connect(this.screechGain);
-      this.screechFilter2.connect(this.screechGain);
-      this.screechGain.connect(this.ctx.destination);
-      screechSrc.start();
-
-      this.started = true;
-    } catch {
-      this.started = false;
-    }
-  }
-
-  // Turbo BOV flutter + subtle exhaust pop on upshifts or high-RPM throttle lift
-  playShiftBov(intensity = 0.8) {
-    if (!this.started || !this.ctx || !soundEnabled || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    if (now - this.lastBovTime < 0.24) return;
-    this.lastBovTime = now;
-
-    // Rapid 3-pulse flutter ("stututu") + short exhaust crackle
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(3200, now);
-    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.17);
-    bp.Q.value = 4.0;
-
-    const gain = this.ctx.createGain();
-    const peak = 0.036 * clamp(intensity, 0.3, 1.0);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.015);
-    gain.gain.linearRampToValueAtTime(peak * 0.25, now + 0.055);
-    gain.gain.linearRampToValueAtTime(peak * 0.72, now + 0.085);
-    gain.gain.linearRampToValueAtTime(peak * 0.18, now + 0.125);
-    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.18);
-
-    src.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(now, Math.random() * 1.1, 0.19);
-  }
-
-  playImpact(impactSpeed, isCarToCar = true) {
-    if (!this.started || !this.ctx || !soundEnabled) return;
-    const now = this.ctx.currentTime;
-    if (now - this.lastImpactTime < 0.11) return;
-    this.lastImpactTime = now;
-
-    const strength = clamp(impactSpeed / 22, 0.18, 1.0);
-
-    // Crisp mid-band body knock (high-passed so it never booms)
-    const knockOsc = this.ctx.createOscillator();
-    const knockGain = this.ctx.createGain();
-    const knockHp = this.ctx.createBiquadFilter();
-    knockHp.type = 'highpass';
-    knockHp.frequency.value = 175;
-
-    knockOsc.type = 'triangle';
-    knockOsc.frequency.setValueAtTime(isCarToCar ? 330 : 280, now);
-    knockOsc.frequency.exponentialRampToValueAtTime(140, now + 0.085);
-
-    knockGain.gain.setValueAtTime(0.085 * strength, now);
-    knockGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
-
-    knockOsc.connect(knockHp);
-    knockHp.connect(knockGain);
-    knockGain.connect(this.ctx.destination);
-    knockOsc.start(now);
-    knockOsc.stop(now + 0.1);
-
-    // Metallic crunch / bumper spark scrape burst
-    if (this.noiseBuffer) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = isCarToCar ? 1150 : 1750;
-      bp.Q.value = 1.9;
-
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.095 * strength, now);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-
-      src.connect(bp);
-      bp.connect(ng);
-      ng.connect(this.ctx.destination);
-      src.start(now, Math.random() * 1.2, 0.13);
-    }
-  }
-
-  update(rpmNorm, gear, speedNorm, throttle, driftIntensity, boostActive, active) {
-    if (!this.started || !this.ctx) return;
-    if (this.ctx.state === 'suspended' && active && soundEnabled) {
-      this.ctx.resume().catch(() => {});
-    }
-    const now = this.ctx.currentTime;
-    if (!active || !soundEnabled) {
-      this.engineGain.gain.setTargetAtTime(0, now, 0.08);
-      this.windGain.gain.setTargetAtTime(0, now, 0.08);
-      this.nosGain.gain.setTargetAtTime(0, now, 0.06);
-      this.screechGain.gain.setTargetAtTime(0, now, 0.05);
-      return;
-    }
-
-    // Trigger shift dip + turbo BOV flutter on upshift or high-RPM throttle lift
-    if (gear > this.lastGear && speedNorm > 0.12) {
-      this.shiftCutUntil = now + 0.075;
-      this.playShiftBov(0.85);
-    } else if (this.wasThrottle && !throttle && rpmNorm > 0.62 && speedNorm > 0.28) {
-      this.playShiftBov(0.65);
-    }
-    this.lastGear = gear;
-    this.wasThrottle = throttle;
-
-    const inShiftCut = now < this.shiftCutUntil;
-    const boostPitch = boostActive ? 1.12 : 1.0;
-
-    // Warm 4-cylinder firing frequency with subtle detuned twin-saw chorus
-    const baseFreq = (76 + rpmNorm * 168 + speedNorm * 16 + (throttle ? 8 : 0)) * boostPitch;
-    this.oscA.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.oscB.frequency.setTargetAtTime(baseFreq * 1.0055, now, 0.04);
-    this.oscHarm.frequency.setTargetAtTime(baseFreq * 2.0, now, 0.04);
-
-    // Dynamic formants & air-intake grit breathe with throttle and RPM
-    this.formant1.frequency.setTargetAtTime(480 + rpmNorm * 420, now, 0.06);
-    this.formant2.frequency.setTargetAtTime(1250 + rpmNorm * 950, now, 0.06);
-    this.engineLowpass.frequency.setTargetAtTime((throttle ? 2100 : 1350) + rpmNorm * 1450, now, 0.055);
-    this.intakeNoiseGain.gain.setTargetAtTime(throttle ? 0.14 + rpmNorm * 0.2 : 0.07, now, 0.05);
-
-    const engVol = inShiftCut
-      ? 0.008
-      : 0.022 + rpmNorm * 0.024 + (throttle ? 0.011 : 0) + (boostActive ? 0.008 : 0);
-    this.engineGain.gain.setTargetAtTime(engVol, now, 0.045);
-
-    // Speed-proportional road/wind rush
-    const windVol = clamp(speedNorm * speedNorm * 0.036, 0, 0.036);
-    this.windFilter.frequency.setTargetAtTime(420 + speedNorm * 780, now, 0.08);
-    this.windGain.gain.setTargetAtTime(windVol, now, 0.08);
-
-    // Nitrous / boost turbo spool jet
-    this.nosFilter.frequency.setTargetAtTime(1950 + rpmNorm * 1250, now, 0.05);
-    this.nosGain.gain.setTargetAtTime(boostActive ? 0.048 : 0.0, now, 0.06);
-
-    // Dual-band wet-asphalt tire screech
-    const screechVol = Math.min(0.034, driftIntensity * 0.032);
-    this.screechFilter1.frequency.setTargetAtTime(1240 + driftIntensity * 420, now, 0.05);
-    this.screechFilter2.frequency.setTargetAtTime(1980 + driftIntensity * 620, now, 0.05);
-    this.screechGain.gain.setTargetAtTime(screechVol, now, 0.045);
-  }
-}
 
 const audio = new TougeAudio();
 
@@ -809,26 +464,37 @@ function createTerrainTexture() {
   const ctx = c.getContext('2d');
 
   // Neutral textured base multiplied cleanly with vertex colors & theme tint
-  ctx.fillStyle = '#c8cec4';
+  ctx.fillStyle = '#bcc4b8';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Organic hillside foliage patches & rock strata noise
-  for (let i = 0; i < 380; i++) {
+  // Sculpted vertical rock strata & alpine gully striations
+  for (let i = 0; i < 140; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const r = 10 + Math.random() * 34;
-    const shade = 152 + Math.floor(Math.random() * 68);
-    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    g.addColorStop(0, `rgba(${shade - 6},${shade + 2},${shade - 8},0.35)`);
-    g.addColorStop(1, 'rgba(180,185,175,0)');
+    const w = 4 + Math.random() * 14;
+    const h = 38 + Math.random() * 110;
+    const dark = Math.random() > 0.45;
+    ctx.fillStyle = dark ? 'rgba(62, 68, 62, 0.24)' : 'rgba(222, 226, 218, 0.22)';
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // Dense alpine cedar canopy clusters & mossy rocky outcrops
+  for (let i = 0; i < 620; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const r = 6 + Math.random() * 20;
+    const shade = 112 + Math.floor(Math.random() * 98);
+    const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+    g.addColorStop(0, `rgba(${shade - 10},${shade + 4},${shade - 12},0.46)`);
+    g.addColorStop(1, 'rgba(170,176,166,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
-  // Fine rock & pine needle micro-grain
-  for (let i = 0; i < 12000; i++) {
-    const v = 135 + Math.floor(Math.random() * 85);
-    ctx.fillStyle = `rgba(${v},${v + 3},${v - 4},0.28)`;
+  // Fine rock scree & pine needle micro-grain
+  for (let i = 0; i < 15000; i++) {
+    const v = 105 + Math.floor(Math.random() * 115);
+    ctx.fillStyle = `rgba(${v},${v + 3},${v - 5},0.32)`;
     ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
   }
 
@@ -836,7 +502,7 @@ function createTerrainTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 8);
+  tex.repeat.set(10, 10);
   return tex;
 }
 
@@ -913,6 +579,88 @@ function createChevronTexture() {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Weathered Japanese mountain concrete shotcrete / retaining wall texture (vertical joints, weep holes, moss base)
+function createConcreteWallTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#8b9094';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle horizontal concrete pour lift bands
+  for (let y = 0; y < 256; y += 32) {
+    ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(20,24,28,0.05)';
+    ctx.fillRect(0, y, 256, 32);
+    ctx.fillStyle = 'rgba(24,28,32,0.22)';
+    ctx.fillRect(0, y, 256, 2);
+  }
+
+  // Vertical concrete formwork expansion joints + drainage weep holes
+  for (let x = 0; x < 256; x += 64) {
+    ctx.fillStyle = 'rgba(22,25,28,0.34)';
+    ctx.fillRect(x, 0, 3, 256);
+    ctx.fillStyle = 'rgba(235,238,242,0.12)';
+    ctx.fillRect(x + 3, 0, 2, 256);
+    // Drainage weep hole + vertical rainwater stain below it
+    ctx.fillStyle = '#25292d';
+    ctx.beginPath();
+    ctx.arc(x + 32, 184, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    const stain = ctx.createLinearGradient(0, 184, 0, 256);
+    stain.addColorStop(0, 'rgba(34, 42, 32, 0.42)');
+    stain.addColorStop(1, 'rgba(34, 42, 32, 0.08)');
+    ctx.fillStyle = stain;
+    ctx.fillRect(x + 27, 184, 10, 72);
+  }
+
+  // Mossy alpine weathering near bottom edge + aggregate speckle
+  const moss = ctx.createLinearGradient(0, 200, 0, 256);
+  moss.addColorStop(0, 'rgba(42, 58, 36, 0.0)');
+  moss.addColorStop(1, 'rgba(42, 58, 36, 0.56)');
+  ctx.fillStyle = moss;
+  ctx.fillRect(0, 200, 256, 56);
+
+  for (let i = 0; i < 3200; i++) {
+    const v = 95 + Math.floor(Math.random() * 90);
+    ctx.fillStyle = `rgba(${v},${v},${v - 2},0.16)`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// Crisp black & yellow diagonal hazard stripes for Japanese mountain rock-shed tunnel portals
+function createHazardPortalTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#d9a826';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#191b1f';
+  for (let x = -64; x < 320; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, 64);
+    ctx.lineTo(x + 18, 64);
+    ctx.lineTo(x + 42, 0);
+    ctx.lineTo(x + 24, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
   return tex;
 }
 
@@ -1235,7 +983,7 @@ function buildEnvironment(scene, track, renderer) {
   ground.position.set(cx, -26, cz);
   scene.add(ground);
 
-  // Scenic Lake Ashi shimmering realistically on the valley floor
+  // Scenic Lake Ashi shimmering realistically on the valley floor + distant suspension bridge
   const lakeMat = new THREE.MeshStandardMaterial({
     color: 0x1d4a66,
     roughness: 0.22,
@@ -1247,17 +995,56 @@ function buildEnvironment(scene, track, renderer) {
   lake.position.set(cx + 880, -24.5, cz + 720);
   scene.add(lake);
 
-  // Smooth vertex-colored mountain peaks: cedar-green foothills -> pine mid-slopes -> granite rock -> Fuji snow cap!
-  const createMountainGeometry = (radius, height, seed = 1, isVolcano = false) => {
-    const radialSegs = 32;
-    const heightSegs = 16;
-    const geo = new THREE.CylinderGeometry(isVolcano ? radius * 0.09 : radius * 0.04, radius, height, radialSegs, heightSegs, false);
+  // Iconic distant suspension bridge spanning Lake Ashi (NFS / Hakone skyline landmark)
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.position.set(cx + 760, -24.5, cz + 560);
+  bridgeGroup.rotation.y = 0.52;
+  const bridgeSteelMat = new THREE.MeshLambertMaterial({ color: 0xbec6cf });
+  const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(620, 3.6, 14), new THREE.MeshLambertMaterial({ color: 0x3b4048 }));
+  bridgeDeck.position.set(0, 22, 0);
+  bridgeGroup.add(bridgeDeck);
+  for (const tx of [-135, 135]) {
+    for (const tz of [-6.2, 6.2]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(4.2, 92, 4.2), bridgeSteelMat);
+      leg.position.set(tx, 46, tz);
+      bridgeGroup.add(leg);
+    }
+    for (const cy of [46, 74, 88]) {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.2, 14), bridgeSteelMat);
+      brace.position.set(tx, cy, 0);
+      bridgeGroup.add(brace);
+    }
+  }
+  const bridgeCablePts = [];
+  for (let i = 0; i <= 24; i++) {
+    const u = (i / 24) * 2 - 1;
+    const x = u * 290;
+    const y = Math.abs(x) <= 135
+      ? 26 + 64 * Math.pow(Math.abs(x) / 135, 1.85)
+      : 90 - 64 * Math.pow((Math.abs(x) - 135) / 155, 0.92);
+    bridgeCablePts.push(new THREE.Vector3(x, y, 0));
+  }
+  const bridgeCableCurve = new THREE.CatmullRomCurve3(bridgeCablePts);
+  const bridgeCableGeo = new THREE.TubeGeometry(bridgeCableCurve, 32, 0.95, 5, false);
+  for (const czOff of [-6.2, 6.2]) {
+    const cable = new THREE.Mesh(bridgeCableGeo, bridgeSteelMat);
+    cable.position.z = czOff;
+    bridgeGroup.add(cable);
+  }
+  scene.add(bridgeGroup);
+
+  // Rugged ridged-multifractal alpine mountain peaks: cedar foothills -> craggy granite ridges -> sunlit scree -> Fuji snow cap!
+  const createMountainGeometry = (radius, height, seed = 1, isVolcano = false, simple = false) => {
+    const radialSegs = simple ? 14 : 28;
+    const heightSegs = simple ? 5 : 14;
+    const geo = new THREE.CylinderGeometry(isVolcano ? radius * 0.08 : radius * 0.015, radius, height, radialSegs, heightSegs, false);
     const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const cFoothill = new THREE.Color(0x4a6b44);
-    const cForest = new THREE.Color(0x2f4d32);
-    const cRock = new THREE.Color(0x5c636a);
-    const cSnow = new THREE.Color(0xf2f5f8);
+    const colors = simple ? null : new Float32Array(pos.count * 3);
+    const cFoothill = new THREE.Color(0x4d6f41);
+    const cForest = new THREE.Color(0x2f5133);
+    const cCliff = new THREE.Color(0x6e757c);
+    const cSunRock = new THREE.Color(0x9a978e);
+    const cSnow = new THREE.Color(0xf6faff);
     const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -1268,39 +1055,47 @@ function buildEnvironment(scene, track, renderer) {
       const ang = Math.atan2(vz, vx);
       const r = Math.hypot(vx, vz);
 
-      // Multi-octave organic mountain ridge shaping
-      const ridgeWave =
-        0.13 * Math.sin(ang * 3 + seed * 1.7) * (1 - t * 0.52) +
-        0.07 * Math.cos(ang * 5 - seed * 2.3) * (1 - t * 0.42) +
-        0.04 * Math.sin(ang * 8 + t * 5.2 + seed);
+      // Ridged multifractal alpine spurs & steep rocky gullies (eliminates smooth dome hills!)
+      const spur1 = 1 - Math.abs(Math.sin(ang * 2.5 + seed * 1.4));
+      const spur2 = 1 - Math.abs(Math.cos(ang * 4.5 - seed * 2.1 + t * 1.4));
+      const crag = Math.sin(ang * 9 + t * 7.5 + seed * 3.1) * 0.055;
+      const ridgeWave = isVolcano
+        ? 0.08 * Math.sin(ang * 4 + seed) * (1 - t * 0.5) + 0.03 * Math.cos(ang * 7 - t * 4)
+        : (spur1 - 0.45) * 0.34 * (1 - t * 0.35) + (spur2 - 0.45) * 0.18 * (1 - t * 0.25) + crag;
+
+      // Concave alpine slope profile (steep jagged summit spire flaring into broad forested base!)
       const bell = isVolcano
-        ? Math.pow(1 - t * 0.88, 1.32)
-        : Math.pow(1 - t * 0.92, 0.84);
+        ? Math.pow(1 - t * 0.90, 1.38)
+        : Math.pow(1 - t * 0.95, 1.18);
       const targetR = r > 0.001 ? radius * bell * (1 + ridgeWave) : 0;
       const scale = r > 0.001 ? targetR / r : 1;
-      const summitSoft = t > 0.94 ? -height * 0.022 * (isVolcano ? 1.2 : 0.6) : 0;
-      pos.setXYZ(i, vx * scale, vy + summitSoft, vz * scale);
+      // Subtle rocky shoulder ledges + asymmetric ridge crest
+      const yCrag = isVolcano ? 0 : (spur1 * 0.055 + Math.sin(t * 14 + seed) * 0.014) * height * (1 - Math.abs(t - 0.55));
+      pos.setXYZ(i, vx * scale, vy + yCrag, vz * scale);
 
-      // Blend elevation & ridge rock/forest/snow vertex colors naturally!
-      if (isVolcano) {
-        const snowLine = 0.66 + 0.06 * Math.sin(ang * 6 + seed);
-        if (t > snowLine) {
-          const st = clamp((t - snowLine) / 0.14, 0, 1);
-          tmp.copy(cRock).lerp(cSnow, st);
-        } else if (t > 0.34) {
-          tmp.copy(cForest).lerp(cRock, clamp((t - 0.34) / 0.32, 0, 1));
+      if (colors) {
+        if (isVolcano) {
+          const snowLine = 0.62 + 0.07 * Math.sin(ang * 6 + seed);
+          if (t > snowLine) {
+            const st = clamp((t - snowLine) / 0.14, 0, 1);
+            tmp.copy(cCliff).lerp(cSnow, st);
+          } else if (t > 0.32) {
+            tmp.copy(cForest).lerp(cCliff, clamp((t - 0.32) / 0.30, 0, 1));
+          } else {
+            tmp.copy(cFoothill).lerp(cForest, t / 0.32);
+          }
         } else {
-          tmp.copy(cFoothill).lerp(cForest, t / 0.34);
+          // Expose weathered granite rock along sharp spurs & upper alpine crags!
+          const rockVein = clamp((t - 0.26) / 0.46 + Math.max(0, spur1 - 0.48) * 1.65 + Math.max(0, spur2 - 0.52) * 0.9, 0, 0.92);
+          const sunCrest = clamp((t - 0.62) * 2.1 + Math.max(0, spur1 - 0.65) * 1.4, 0, 0.58);
+          tmp.copy(cFoothill).lerp(cForest, clamp(t * 1.15, 0, 1)).lerp(cCliff, rockVein).lerp(cSunRock, sunCrest);
         }
-      } else {
-        const rockMix = clamp((t - 0.58) / 0.38 + Math.max(0, ridgeWave) * 1.4, 0, 0.72);
-        tmp.copy(cFoothill).lerp(cForest, clamp(t * 1.3, 0, 1)).lerp(cRock, rockMix);
+        colors[i * 3] = tmp.r;
+        colors[i * 3 + 1] = tmp.g;
+        colors[i * 3 + 2] = tmp.b;
       }
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
     }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    if (colors) geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     return geo;
   };
@@ -1312,24 +1107,37 @@ function buildEnvironment(scene, track, renderer) {
   });
 
   const centralMassif = [
-    // Main Akina / Hakone central forested mountain massif rising inside the loop!
-    { x: 5, y: 74, z: 650, r: 230, h: 215, seed: 1.2 },
-    { x: -24, y: 58, z: 860, r: 195, h: 175, seed: 2.5 },
-    { x: 48, y: 48, z: 455, r: 185, h: 155, seed: 3.8 },
-    { x: -38, y: 38, z: 325, r: 155, h: 128, seed: 4.9 },
+    // Main Akina / Hakone central rugged mountain massif rising inside the loop!
+    { x: 5, y: 84, z: 650, r: 245, h: 255, seed: 1.2 },
+    { x: -28, y: 66, z: 865, r: 210, h: 205, seed: 2.5 },
+    { x: 52, y: 54, z: 455, r: 195, h: 182, seed: 3.8 },
+    { x: -42, y: 42, z: 320, r: 165, h: 148, seed: 4.9 },
     // Distant iconic Mt. Fuji snow-capped volcanic cone + surrounding Hakone/Haruna ridge range
-    { x: cx - 920, y: 145, z: cz + 780, r: 580, h: 410, seed: 0.7, volcano: true },
-    { x: cx - 780, y: 88, z: 120, r: 380, h: 255, seed: 5.4 },
-    { x: cx + 840, y: 96, z: 180, r: 400, h: 270, seed: 6.1 },
-    { x: cx + 920, y: 105, z: 1080, r: 420, h: 285, seed: 7.3 },
-    { x: cx - 120, y: 110, z: 1820, r: 470, h: 305, seed: 8.2 },
-    { x: cx + 180, y: 82, z: -640, r: 420, h: 245, seed: 9.0 },
+    { x: cx - 920, y: 155, z: cz + 780, r: 580, h: 430, seed: 0.7, volcano: true },
+    { x: cx - 780, y: 95, z: 120, r: 390, h: 280, seed: 5.4 },
+    { x: cx + 840, y: 102, z: 180, r: 410, h: 295, seed: 6.1 },
+    { x: cx + 920, y: 112, z: 1080, r: 430, h: 310, seed: 7.3 },
+    { x: cx - 120, y: 118, z: 1820, r: 480, h: 330, seed: 8.2 },
+    { x: cx + 180, y: 88, z: -640, r: 430, h: 265, seed: 9.0 },
   ];
 
   for (const m of centralMassif) {
     const peak = new THREE.Mesh(createMountainGeometry(m.r, m.h, m.seed, Boolean(m.volcano)), mountainMat);
     peak.position.set(m.x, m.y, m.z);
     scene.add(peak);
+  }
+
+  // Outer 360-degree distant misty alpine mountain horizon ring (aerial perspective depth, lightweight geometry!)
+  const distantRangeMat = new THREE.MeshLambertMaterial({ color: 0x6f8ca8 });
+  const distantRingCount = 12;
+  for (let i = 0; i < distantRingCount; i++) {
+    const a = (i / distantRingCount) * Math.PI * 2 + 0.18;
+    const dist = 1650 + (i % 3) * 160;
+    const dr = 560 + (i % 3) * 90;
+    const dh = 290 + (i % 3) * 95;
+    const dPeak = new THREE.Mesh(createMountainGeometry(dr, dh, 12.0 + i * 1.9, false, true), distantRangeMat);
+    dPeak.position.set(cx + Math.cos(a) * dist, dh * 0.38 - 22, cz + Math.sin(a) * dist);
+    scene.add(dPeak);
   }
 
   // ---- Build Continuous Closed-Loop Weathered PBR Road Ribbon + Textured Hillside Embankments + Steel Guardrails ----
@@ -1490,12 +1298,47 @@ function buildEnvironment(scene, track, renderer) {
     color: 0xffffff,
   });
 
+  // Shared weathered Japanese concrete material for Rock-Shed Gallery & Cliff Retaining Walls
+  const concreteTex = createConcreteWallTexture();
+  concreteTex.repeat.set(1, 1);
+  const concreteMat = new THREE.MeshLambertMaterial({
+    map: concreteTex,
+    color: 0xd4d8dc,
+    side: THREE.DoubleSide,
+  });
+
+  // Rock-Shed Snow Gallery spans uphill sweeping section i=38..58 (visible right after Turn 1!)
+  const ROCK_SHED_START = 38;
+  const ROCK_SHED_END = 58;
+  const inRockShed = (idx) => idx >= ROCK_SHED_START - 1 && idx <= ROCK_SHED_END + 1;
+
+  // Inner mountain retaining wall segments (+r side hugging central massif)
+  const wallRanges = [
+    [18, 36],
+    [62, 98],
+    [128, 156],
+    [216, 266],
+    [282, 316],
+  ];
+  const inRetainingWall = (idx) => wallRanges.some(([a, b]) => idx >= a && idx <= b);
+
   const treesToPlace = [];
+  const rocksToPlace = [];
+  const bushesToPlace = [];
+  const delineatorsToPlace = [];
+  const utilPolesToPlace = [];
+  const mirrorPoleMat = new THREE.MeshLambertMaterial({ color: 0xdba824 });
+  const mirrorHoodMat = new THREE.MeshLambertMaterial({ color: 0xe35418 });
+  const mirrorGlassMat = new THREE.MeshLambertMaterial({ color: 0xe4f0fa });
+  const mirrorPoleGeo = new THREE.CylinderGeometry(0.06, 0.075, 3.6, 6);
+  const mirrorHoodGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.14, 10);
+  const mirrorDiscGeo = new THREE.CircleGeometry(0.46, 10);
 
   for (let i = 0; i < n; i++) {
     const p = pts[i];
     const r = track.getRight(p);
     const heading = Math.atan2(p.tx, p.tz);
+    const insideShed = inRockShed(i);
 
     if (i % 2 === 0) {
       const rw = halfW + 0.6;
@@ -1513,7 +1356,7 @@ function buildEnvironment(scene, track, renderer) {
       curbMesh.receiveShadow = true;
       scene.add(curbMesh);
 
-      if (i % 4 === 0 && absCurv > 0.018) {
+      if (i % 4 === 0 && absCurv > 0.018 && !insideShed) {
         const outSign = -innerSign;
         const sw = halfW + 1.8;
         const sign = new THREE.Mesh(chevronGeo, chevronMat);
@@ -1521,9 +1364,46 @@ function buildEnvironment(scene, track, renderer) {
         sign.lookAt(p.x - p.tx * 15, p.y + 2.0, p.z - p.tz * 15);
         scene.add(sign);
       }
+
+      // Iconic Japanese Touge Orange Convex Hairpin Safety Mirror at sharp corners!
+      if (i % 9 === 0 && absCurv > 0.017 && !insideShed) {
+        const outSign = -innerSign;
+        const mw = halfW + 1.65;
+        const mx = p.x + r.x * mw * outSign;
+        const mz = p.z + r.z * mw * outSign;
+        const mGrp = new THREE.Group();
+        mGrp.position.set(mx, p.y, mz);
+        mGrp.lookAt(p.x - p.tx * 22, p.y, p.z - p.tz * 22);
+
+        const mPole = new THREE.Mesh(mirrorPoleGeo, mirrorPoleMat);
+        mPole.position.y = 1.8;
+        mGrp.add(mPole);
+
+        const hood = new THREE.Mesh(mirrorHoodGeo, mirrorHoodMat);
+        hood.rotation.x = Math.PI / 2;
+        hood.position.set(0, 3.45, 0.04);
+        mGrp.add(hood);
+
+        const disc = new THREE.Mesh(mirrorDiscGeo, mirrorGlassMat);
+        disc.position.set(0, 3.45, 0.12);
+        mGrp.add(disc);
+        scene.add(mGrp);
+      }
     }
 
-    if (i % 12 === 0) {
+    // Crisp Japanese reflective roadside delineator guide posts along outer mountain edge
+    if (i % 4 === 0 && !insideShed) {
+      const dw = halfW + 0.92;
+      delineatorsToPlace.push([p.x - r.x * dw, p.y, p.z - r.z * dw]);
+    }
+
+    // Mountain highway utility poles with crossarms along outer shoulder
+    if (i % 12 === 4 && !insideShed) {
+      const uw = halfW + 4.3;
+      utilPolesToPlace.push([p.x - r.x * uw, p.y - 0.6, p.z - r.z * uw, heading]);
+    }
+
+    if (i % 12 === 0 && !insideShed) {
       const side = (i / 12) % 2 === 0 ? 1 : -1;
       const lw = halfW + 1.4;
       const px = p.x + r.x * lw * side;
@@ -1555,10 +1435,12 @@ function buildEnvironment(scene, track, renderer) {
       nightLampsGroup.add(roadPool);
     }
 
-    // Lush layered Japanese cedar forest flanking the mountain road
+    // Lush layered Japanese cedar forest flanking the mountain road (avoiding rock-shed interior)
     if (i % 2 === 0) {
       for (const side of [-1, 1]) {
-        const offset = halfW + 6.8 + ((i * 19 + (side > 0 ? 11 : 4)) % 18);
+        if (insideShed && side === 1) continue;
+        const minTreeOff = insideShed ? 9.5 : 6.8;
+        const offset = halfW + minTreeOff + ((i * 19 + (side > 0 ? 11 : 4)) % 18);
         const tx = p.x + r.x * offset * side;
         const tz = p.z + r.z * offset * side;
         const ty = p.y - 2.2 - ((offset - halfW) * 0.42);
@@ -1566,6 +1448,202 @@ function buildEnvironment(scene, track, renderer) {
         const yaw = ((i * 1.37) % (Math.PI * 2));
         treesToPlace.push([tx, ty, tz, s, yaw]);
       }
+    }
+
+    // Jagged granite rock outcrops flanking hillside embankments & cliff bases
+    if (i % 5 === 0) {
+      for (const side of [-1, 1]) {
+        if (insideShed && side === 1) continue;
+        if (side === 1 && inRetainingWall(i) && (i % 10 === 0)) continue;
+        const off = halfW + 2.8 + ((i * 13 + (side > 0 ? 7 : 2)) % 9);
+        const rx = p.x + r.x * off * side;
+        const rz = p.z + r.z * off * side;
+        const ry = p.y - 0.8 - (off - halfW) * 0.34;
+        const sx = 1.3 + ((i * 5 + (side > 0 ? 3 : 1)) % 5) * 0.44;
+        const sy = 0.9 + ((i * 3 + (side > 0 ? 1 : 4)) % 4) * 0.36;
+        const sz = 1.2 + ((i * 7 + (side > 0 ? 2 : 0)) % 5) * 0.38;
+        rocksToPlace.push([rx, ry, rz, sx, sy, sz, (i * 0.9 + side) % 6.28]);
+      }
+    }
+
+    // Dense alpine roadside bushes & scrub tucked directly outside guardrails
+    if (i % 4 === 1) {
+      for (const side of [-1, 1]) {
+        if (insideShed) continue;
+        if (side === 1 && inRetainingWall(i)) continue;
+        const off = halfW + 2.1 + ((i * 11 + (side > 0 ? 5 : 1)) % 4);
+        const bx = p.x + r.x * off * side;
+        const bz = p.z + r.z * off * side;
+        const by = p.y - 0.15 - (off - halfW) * 0.24;
+        const bs = 1.05 + ((i * 7 + (side > 0 ? 2 : 0)) % 5) * 0.24;
+        bushesToPlace.push([bx, by, bz, bs, (i * 1.1) % 6.28]);
+      }
+    }
+  }
+
+  // ---- Build Iconic Japanese Mountain Concrete Rock-Shed / Snow Gallery (Uphill Sector 1, i=38..58) ----
+  {
+    const shedPos = [];
+    const shedUV = [];
+    const shedIdx = [];
+    const pillarPositions = [];
+    const shedLampGroup = new THREE.Group();
+    const shedLampMat = new THREE.MeshBasicMaterial({ color: 0xffdf9e });
+    const shedFixtureGeo = new THREE.BoxGeometry(2.6, 0.18, 0.45);
+    const roofHInner = 6.5;
+    const roofHOuter = 5.8;
+    const innerOff = halfW + 1.15;
+    const outerOff = halfW + 1.15;
+
+    let vLen = 0;
+    const count = ROCK_SHED_END - ROCK_SHED_START;
+    for (let k = 0; k <= count; k++) {
+      const idx = ROCK_SHED_START + k;
+      const p = pts[idx % n];
+      const r = track.getRight(p);
+      if (k > 0) {
+        const prev = pts[(idx - 1) % n];
+        vLen += Math.hypot(p.x - prev.x, p.z - prev.z) / 8.0;
+      }
+
+      // Inner cliff wall bottom -> inner roof corner -> outer roof overhang -> outer roof lip
+      const ix = p.x + r.x * innerOff;
+      const iz = p.z + r.z * innerOff;
+      const ox = p.x - r.x * outerOff;
+      const oz = p.z - r.z * outerOff;
+
+      // 4 cross-section vertices per station: 0=wallBot, 1=wallTop/roofIn, 2=roofOutTop, 3=roofOutFasciaBot
+      shedPos.push(
+        ix, p.y - 1.2, iz,
+        ix, p.y + roofHInner, iz,
+        ox, p.y + roofHOuter, oz,
+        ox, p.y + roofHOuter - 0.65, oz
+      );
+      shedUV.push(
+        vLen, 0,
+        vLen, 1,
+        vLen, 2.6,
+        vLen, 2.75
+      );
+
+      if (k < count) {
+        const b = k * 4;
+        // Inner vertical wall quad
+        shedIdx.push(b, b + 1, b + 4, b + 1, b + 5, b + 4);
+        // Overhead concrete canopy roof quad
+        shedIdx.push(b + 1, b + 2, b + 5, b + 2, b + 6, b + 5);
+        // Outer fascia beam quad
+        shedIdx.push(b + 2, b + 3, b + 6, b + 3, b + 7, b + 6);
+      }
+
+      // Thick concrete colonnade pillars along outer valley side letting shafts of daylight stream in!
+      if (k % 2 === 0) {
+        pillarPositions.push([ox, p.y + roofHOuter * 0.5 - 0.4, oz, Math.atan2(p.tx, p.tz)]);
+      }
+
+      // Warm overhead sodium gallery lights & subtle road pools
+      if (k > 0 && k < count && k % 3 === 0) {
+        const fix = new THREE.Mesh(shedFixtureGeo, shedLampMat);
+        fix.position.set(p.x, p.y + 6.02, p.z);
+        fix.rotation.y = Math.atan2(p.tx, p.tz);
+        shedLampGroup.add(fix);
+
+        const pool = new THREE.Mesh(roadLampPoolGeo, roadLampPoolMat);
+        pool.position.set(p.x, p.y + 0.068, p.z);
+        shedLampGroup.add(pool);
+      }
+    }
+
+    const shedGeo = new THREE.BufferGeometry();
+    shedGeo.setAttribute('position', new THREE.Float32BufferAttribute(shedPos, 3));
+    shedGeo.setAttribute('uv', new THREE.Float32BufferAttribute(shedUV, 2));
+    shedGeo.setIndex(shedIdx);
+    shedGeo.computeVertexNormals();
+    const shedMesh = new THREE.Mesh(shedGeo, concreteMat);
+    scene.add(shedMesh);
+    scene.add(shedLampGroup);
+
+    // Instanced outer concrete colonnade pillars
+    const shedPillarGeo = new THREE.BoxGeometry(0.92, roofHOuter + 0.8, 0.92);
+    const shedPillarInst = new THREE.InstancedMesh(shedPillarGeo, concreteMat, pillarPositions.length);
+    const pDummy = new THREE.Object3D();
+    pillarPositions.forEach(([x, y, z, yaw], i) => {
+      pDummy.position.set(x, y, z);
+      pDummy.rotation.set(0, yaw, 0);
+      pDummy.scale.set(1, 1, 1);
+      pDummy.updateMatrix();
+      shedPillarInst.setMatrixAt(i, pDummy.matrix);
+    });
+    scene.add(shedPillarInst);
+
+    // Black & yellow diagonal hazard portal beams at rock-shed entrance & exit!
+    const portalMat = new THREE.MeshLambertMaterial({ map: createHazardPortalTexture() });
+    const portalGeo = new THREE.BoxGeometry(track.roadWidth + 2.4, 0.72, 0.56);
+    for (const pIdx of [ROCK_SHED_START, ROCK_SHED_END]) {
+      const pt = pts[pIdx % n];
+      const beam = new THREE.Mesh(portalGeo, portalMat);
+      beam.position.set(pt.x, pt.y + 5.78, pt.z);
+      beam.rotation.y = Math.atan2(pt.tx, pt.tz);
+      scene.add(beam);
+    }
+  }
+
+  // ---- Build Ribbed Concrete Cliff Retaining Walls (Shotcrete) Along Steep Inner Mountain Curves ----
+  {
+    const wallPos = [];
+    const wallUV = [];
+    const wallIdx = [];
+    let vBase = 0;
+
+    for (const [startI, endI] of wallRanges) {
+      let uDist = 0;
+      const steps = endI - startI;
+      for (let k = 0; k <= steps; k++) {
+        const idx = (startI + k) % n;
+        const p = pts[idx];
+        const r = track.getRight(p);
+        if (k > 0) {
+          const prev = pts[(startI + k - 1) % n];
+          uDist += Math.hypot(p.x - prev.x, p.z - prev.z) / 8.5;
+        }
+        const botOff = halfW + 1.25;
+        const topOff = halfW + 2.85; // Natural hillside concrete batter lean
+        wallPos.push(
+          p.x + r.x * botOff, p.y - 1.2, p.z + r.z * botOff,
+          p.x + r.x * topOff, p.y + 5.4, p.z + r.z * topOff
+        );
+        wallUV.push(uDist, 0, uDist, 1);
+
+        if (k < steps) {
+          const a = vBase + k * 2;
+          wallIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+      vBase += (steps + 1) * 2;
+    }
+
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+    wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUV, 2));
+    wallGeo.setIndex(wallIdx);
+    wallGeo.computeVertexNormals();
+    scene.add(new THREE.Mesh(wallGeo, concreteMat));
+  }
+
+  // Scatter dense Japanese cedar trees up the lower & mid slopes of the central massif (0 extra draw calls!)
+  for (let mIdx = 0; mIdx < 4; mIdx++) {
+    const m = centralMassif[mIdx];
+    const baseY = m.y - m.h * 0.5;
+    for (let k = 0; k < 34; k++) {
+      const ang = (k / 34) * Math.PI * 2 + m.seed * 0.7;
+      const t = 0.14 + ((k * 17 + mIdx * 7) % 10) * 0.042; // 14%..52% up the forested foothills
+      const bell = Math.pow(1 - t * 0.95, 1.18);
+      const rad = m.r * bell * (0.96 + ((k * 3) % 5) * 0.025);
+      const tx = m.x + Math.cos(ang) * rad;
+      const tz = m.z + Math.sin(ang) * rad;
+      const ty = baseY + t * m.h - 2.6;
+      const s = 1.2 + ((k * 5 + mIdx) % 6) * 0.22;
+      treesToPlace.push([tx, ty, tz, s, ang]);
     }
   }
 
@@ -1579,6 +1657,141 @@ function buildEnvironment(scene, track, renderer) {
     postInst.setMatrixAt(idx, dummy.matrix);
   });
   scene.add(postInst);
+
+  // Instanced Granite Rock Outcrops (1 draw call!)
+  const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
+  const rockPosAttr = rockGeo.attributes.position;
+  for (let i = 0; i < rockPosAttr.count; i++) {
+    const vx = rockPosAttr.getX(i);
+    const vy = rockPosAttr.getY(i);
+    const vz = rockPosAttr.getZ(i);
+    const nFactor = 0.82 + 0.34 * Math.abs(Math.sin(vx * 3.7 + vy * 2.9 + vz * 4.1));
+    rockPosAttr.setXYZ(i, vx * nFactor, vy * nFactor * 0.78, vz * nFactor);
+  }
+  rockGeo.computeVertexNormals();
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: terrainTex });
+  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rocksToPlace.length);
+  const rockPalette = [
+    new THREE.Color(0x6d7276),
+    new THREE.Color(0x7c7b76),
+    new THREE.Color(0x5c6268),
+    new THREE.Color(0x696d65),
+  ];
+  rocksToPlace.forEach(([x, y, z, sx, sy, sz, yaw], idx) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0.15 * (idx % 3), yaw, 0.1 * ((idx + 1) % 3));
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    rockInst.setMatrixAt(idx, dummy.matrix);
+    rockInst.setColorAt(idx, rockPalette[idx % rockPalette.length]);
+  });
+  scene.add(rockInst);
+
+  // Instanced Lush Roadside Alpine Scrub Bushes (1 draw call, crisp 20-tri low-poly volume!)
+  const bushGeo = new THREE.IcosahedronGeometry(1.0, 0);
+  bushGeo.scale(1.25, 0.72, 1.15);
+  const bushMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushesToPlace.length);
+  const bushPalette = [
+    new THREE.Color(0x3a5f34),
+    new THREE.Color(0x476d3b),
+    new THREE.Color(0x2f522d),
+    new THREE.Color(0x557640),
+  ];
+  bushesToPlace.forEach(([x, y, z, s, yaw], idx) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    bushInst.setMatrixAt(idx, dummy.matrix);
+    bushInst.setColorAt(idx, bushPalette[idx % bushPalette.length]);
+  });
+  scene.add(bushInst);
+
+  // Instanced Japanese Reflective Red/White Roadside Delineator Posts (2 draw calls!)
+  const delinPostGeo = new THREE.CylinderGeometry(0.055, 0.065, 1.05, 6);
+  const delinPostMat = new THREE.MeshLambertMaterial({ color: 0xe4e8ec });
+  const delinCapGeo = new THREE.CylinderGeometry(0.062, 0.062, 0.22, 6);
+  const delinCapMat = new THREE.MeshBasicMaterial({ color: 0xe64528 });
+  const delinPostInst = new THREE.InstancedMesh(delinPostGeo, delinPostMat, delineatorsToPlace.length);
+  const delinCapInst = new THREE.InstancedMesh(delinCapGeo, delinCapMat, delineatorsToPlace.length);
+  delineatorsToPlace.forEach(([x, y, z], idx) => {
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.position.set(x, y + 0.52, z);
+    dummy.updateMatrix();
+    delinPostInst.setMatrixAt(idx, dummy.matrix);
+    dummy.position.set(x, y + 0.88, z);
+    dummy.updateMatrix();
+    delinCapInst.setMatrixAt(idx, dummy.matrix);
+  });
+  scene.add(delinPostInst, delinCapInst);
+
+  // Instanced Japanese Mountain Utility Poles & Crossarms (2 draw calls!)
+  const utilPoleGeo = new THREE.CylinderGeometry(0.14, 0.20, 11.5, 6);
+  const utilPoleMat = new THREE.MeshLambertMaterial({ color: 0x564c44 });
+  const utilArmGeo = new THREE.BoxGeometry(2.6, 0.16, 0.16);
+  const utilPoleInst = new THREE.InstancedMesh(utilPoleGeo, utilPoleMat, utilPolesToPlace.length);
+  const utilArmInst = new THREE.InstancedMesh(utilArmGeo, utilPoleMat, utilPolesToPlace.length);
+  utilPolesToPlace.forEach(([x, y, z, yaw], idx) => {
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.position.set(x, y + 5.75, z);
+    dummy.updateMatrix();
+    utilPoleInst.setMatrixAt(idx, dummy.matrix);
+    dummy.position.set(x, y + 10.6, z);
+    dummy.updateMatrix();
+    utilArmInst.setMatrixAt(idx, dummy.matrix);
+  });
+  scene.add(utilPoleInst, utilArmInst);
+
+  // Iconic Touge Mountain Pass Overlook Shelter & Japanese Vending Machines (near start straight, valley side!)
+  const overlookNightGroup = new THREE.Group();
+  {
+    const ovPt = pts[10];
+    const ovR = track.getRight(ovPt);
+    const ovGroup = new THREE.Group();
+    const ovOff = halfW + 5.4;
+    ovGroup.position.set(ovPt.x - ovR.x * ovOff, ovPt.y, ovPt.z - ovR.z * ovOff);
+    ovGroup.rotation.y = Math.atan2(ovPt.tx, ovPt.tz);
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.45, 11.5), concreteMat);
+    pad.position.set(0, -0.2, 0);
+    ovGroup.add(pad);
+
+    const timberMat = new THREE.MeshLambertMaterial({ color: 0x4b3b2e });
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x2d383e });
+    for (const px of [-2.4, 2.4]) {
+      for (const pz of [-3.6, 3.6]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 0.28), timberMat);
+        post.position.set(px, 1.8, pz);
+        ovGroup.add(post);
+      }
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.34, 9.2), roofMat);
+    roof.position.set(0, 3.7, 0);
+    roof.rotation.z = -0.10;
+    ovGroup.add(roof);
+
+    // Classic red & blue Japanese roadside vending machines facing the touge!
+    const vendRed = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 1.25), new THREE.MeshLambertMaterial({ color: 0xb82b32 }));
+    vendRed.position.set(1.6, 1.08, -1.2);
+    const vendBlue = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 1.25), new THREE.MeshLambertMaterial({ color: 0x245896 }));
+    vendBlue.position.set(1.6, 1.08, 0.4);
+    ovGroup.add(vendRed, vendBlue);
+
+    // Illuminated vending machine display fronts (visible dusk/night)
+    const vendGlowRed = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 1.1), new THREE.MeshBasicMaterial({ color: 0xfff0d4 }));
+    vendGlowRed.rotation.y = -Math.PI / 2;
+    vendGlowRed.position.set(1.06, 1.38, -1.2);
+    const vendGlowBlue = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 1.1), new THREE.MeshBasicMaterial({ color: 0xdaf0ff }));
+    vendGlowBlue.rotation.y = -Math.PI / 2;
+    vendGlowBlue.position.set(1.06, 1.38, 0.4);
+    overlookNightGroup.add(vendGlowRed, vendGlowBlue);
+    ovGroup.add(overlookNightGroup);
+
+    scene.add(ovGroup);
+  }
 
   const trunkInst = new THREE.InstancedMesh(treeTrunkGeo, treeTrunkMat, treesToPlace.length);
   const tier1Inst = new THREE.InstancedMesh(tier1Geo, treeFoliageMat, treesToPlace.length);
@@ -1676,20 +1889,24 @@ function buildEnvironment(scene, track, renderer) {
 
       if (t === 'day') {
         baseFogColor.setHex(0xc8d9e6);
-        baseFogDensity = 0.00046;
+        baseFogDensity = 0.00044;
         scene.background.setHex(0x8bb6db);
-        hemi.color.setHex(0xdceaff);
-        hemi.groundColor.setHex(0x465242);
-        hemi.intensity = 1.18;
-        keyLight.color.setHex(0xfff5e4);
-        keyLight.intensity = 2.15;
+        hemi.color.setHex(0xe2efff);
+        hemi.groundColor.setHex(0x4f5d49);
+        hemi.intensity = 1.24;
+        keyLight.color.setHex(0xfff6e8);
+        keyLight.intensity = 2.28;
         keyOffset.set(72, 110, 58);
-        rimLight.color.setHex(0xa8cae6);
-        rimLight.intensity = 0.42;
-        groundMat.color.setHex(0x465c42);
-        bankMat.color.setHex(0x52654c);
-        mountainMat.color.setHex(0xdce2d8);
-        treeFoliageMat.color.setHex(0xcad6c4);
+        rimLight.color.setHex(0xafd0ec);
+        rimLight.intensity = 0.48;
+        groundMat.color.setHex(0x4d6647);
+        bankMat.color.setHex(0x5b7054);
+        mountainMat.color.setHex(0xe8eee4);
+        distantRangeMat.color.setHex(0x7c9cb8);
+        concreteMat.color.setHex(0xd8dce0);
+        rockMat.color.setHex(0xd0d4d6);
+        bushMat.color.setHex(0xd4e0ce);
+        treeFoliageMat.color.setHex(0xd2decb);
         lakeMat.color.setHex(0x286488);
         roadMat.roughness = 1.0;
         roadMat.metalness = 0.03;
@@ -1700,27 +1917,32 @@ function buildEnvironment(scene, track, renderer) {
         stars.visible = false;
         cityLights.visible = false;
         nightLampsGroup.visible = false;
+        overlookNightGroup.visible = false;
         sunGroup.visible = true;
         sunMat.color.setHex(0xfff9ea);
         sunMesh.position.set(cx + 820, 680, cz + 680);
         sunHalo.position.copy(sunMesh.position);
-        renderer.toneMappingExposure = 1.04;
+        renderer.toneMappingExposure = 1.06;
       } else if (t === 'sunset') {
         baseFogColor.setHex(0x9c7668);
-        baseFogDensity = 0.00068;
+        baseFogDensity = 0.00066;
         scene.background.setHex(0x6b5054);
         hemi.color.setHex(0xffd0a6);
         hemi.groundColor.setHex(0x3a3230);
-        hemi.intensity = 1.02;
+        hemi.intensity = 1.04;
         keyLight.color.setHex(0xffb470);
-        keyLight.intensity = 1.95;
+        keyLight.intensity = 2.02;
         keyOffset.set(95, 42, 76);
         rimLight.color.setHex(0x8ea2c8);
-        rimLight.intensity = 0.46;
-        groundMat.color.setHex(0x3d4238);
-        bankMat.color.setHex(0x4a4942);
-        mountainMat.color.setHex(0xbaab9e);
-        treeFoliageMat.color.setHex(0x88947e);
+        rimLight.intensity = 0.48;
+        groundMat.color.setHex(0x42483d);
+        bankMat.color.setHex(0x525048);
+        mountainMat.color.setHex(0xc6b6a8);
+        distantRangeMat.color.setHex(0x7a6872);
+        concreteMat.color.setHex(0xb8aea6);
+        rockMat.color.setHex(0xb2a89e);
+        bushMat.color.setHex(0x96a088);
+        treeFoliageMat.color.setHex(0x8e9a84);
         lakeMat.color.setHex(0x5c5052);
         roadMat.roughness = 0.94;
         roadMat.metalness = 0.05;
@@ -1731,6 +1953,7 @@ function buildEnvironment(scene, track, renderer) {
         stars.visible = false;
         cityLights.visible = true;
         nightLampsGroup.visible = true;
+        overlookNightGroup.visible = true;
         sunGroup.visible = true;
         sunMat.color.setHex(0xffca82);
         sunMesh.position.set(cx + 880, 210, cz + 720);
@@ -1750,7 +1973,11 @@ function buildEnvironment(scene, track, renderer) {
         rimLight.intensity = 0.42;
         groundMat.color.setHex(0x16221c);
         bankMat.color.setHex(0x202b24);
-        mountainMat.color.setHex(0x42525c);
+        mountainMat.color.setHex(0x465864);
+        distantRangeMat.color.setHex(0x1c283a);
+        concreteMat.color.setHex(0x58626e);
+        rockMat.color.setHex(0x525b64);
+        bushMat.color.setHex(0x3a5244);
         treeFoliageMat.color.setHex(0x3a5244);
         lakeMat.color.setHex(0x102030);
         roadMat.roughness = 0.86;
@@ -1762,6 +1989,7 @@ function buildEnvironment(scene, track, renderer) {
         stars.visible = true;
         cityLights.visible = true;
         nightLampsGroup.visible = true;
+        overlookNightGroup.visible = true;
         sunGroup.visible = false;
         renderer.toneMappingExposure = 1.14;
       }
@@ -2372,7 +2600,7 @@ class Racer {
             );
           }
           if (this.isPlayer) {
-            if (typeof audio !== 'undefined') audio.playImpact(vOut, false);
+            if (typeof audio !== 'undefined') audio.playImpact(vOut, false, soundEnabled);
             if (typeof triggerCameraShake === 'function') triggerCameraShake(clamp(vOut / 28, 0.08, 0.42));
           }
         }
@@ -2944,6 +3172,9 @@ function setGameMode(mode, autoSky = true) {
     // Authentic canon default: MF Ghost races by day in Odawara, Initial D battles at midnight on Akina!
     setSkyTheme(isMfg ? 'day' : 'night');
   }
+  if (typeof audio !== 'undefined' && audio.setEngineProfile) {
+    audio.setEngineProfile(gameMode);
+  }
   if (track && scene) {
     spawnRacersForMode(gameMode);
     drawMinimap();
@@ -3131,7 +3362,7 @@ function resolveCarCollisions() {
 
             if (a.isPlayer || b.isPlayer) {
               if (impactSpeed > 1.8) {
-                audio.playImpact(impactSpeed, true);
+                audio.playImpact(impactSpeed, true, soundEnabled);
                 triggerCameraShake(clamp(impactSpeed / 22, 0.1, 0.55));
               }
               const pCar = a.isPlayer ? a : b;
@@ -3588,12 +3819,12 @@ function animate(timestamp) {
     const speedNorm = clamp(player.speed / 60, 0, 1.25);
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
     const boostActive = player.nosActive || player.driftBoostTimer > 0;
-    audio.update(rpmNorm, gear, speedNorm, playerInput.throttle > 0 || player.nosActive, driftIntensity, boostActive, true);
+    audio.update(rpmNorm, gear, speedNorm, playerInput.throttle > 0 || player.nosActive, driftIntensity, boostActive, true, soundEnabled);
   } else {
     if (envCtrl && envCtrl.updateDeathAreaFog) {
       envCtrl.updateDeathAreaFog(0.0, dt);
     }
-    audio.update(0, 1, 0, false, 0, false, false);
+    audio.update(0, 1, 0, false, 0, false, false, soundEnabled);
   }
 
   // Keep real-time soft sun/moon shadow frustum centered around the player car!

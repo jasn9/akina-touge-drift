@@ -15,26 +15,133 @@ let sharedHeadlightPoolTex = null;
 let sharedShadowTex = null;
 let sharedRadialGlowTex = null;
 let sharedRearGlassTex = null;
+let sharedFlakeNormalTex = null;
+let sharedCarbonTex = null;
+let sharedRotorTex = null;
 
-function createPaintMaterial({ color, roughness = 0.2, metalness = 0.28, clearcoat = 1.0, clearcoatRoughness = 0.08 }) {
+// Procedural automotive metallic micro-flake normal map: sparkles subtly underneath mirror-smooth clearcoat (NFS car paint look!)
+function createMetallicFlakeNormalMap() {
+  if (sharedFlakeNormalTex) return sharedFlakeNormalTex;
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  let rng = 1337421;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+  for (let i = 0; i < size * size; i++) {
+    const idx = i * 4;
+    // Fine random metallic flake orientation centered on neutral normal (128, 128, 255)
+    const nx = (rand() - 0.5) * 34;
+    const ny = (rand() - 0.5) * 34;
+    d[idx] = Math.round(128 + nx);
+    d[idx + 1] = Math.round(128 + ny);
+    d[idx + 2] = 246;
+    d[idx + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  sharedFlakeNormalTex = tex;
+  return tex;
+}
+
+// Procedural 2x2 diagonal twill carbon-fiber weave for rear diffusers & aero splitters
+function createCarbonFiberTexture() {
+  if (sharedCarbonTex) return sharedCarbonTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#12161e';
+  ctx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    for (let x = 0; x < 64; x += 8) {
+      const shift = ((y / 8) % 2) * 4;
+      const sx = (x + shift) % 64;
+      const grad = ctx.createLinearGradient(sx, y, sx + 8, y + 4);
+      grad.addColorStop(0, '#2a3242');
+      grad.addColorStop(0.55, '#191f2a');
+      grad.addColorStop(1, '#0e1118');
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, y, 7, 4);
+      ctx.fillStyle = '#1e2532';
+      ctx.fillRect((sx + 4) % 64, y + 4, 7, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 2);
+  sharedCarbonTex = tex;
+  return tex;
+}
+
+// Cross-drilled brushed steel brake rotor disc texture
+function createBrakeRotorTexture() {
+  if (sharedRotorTex) return sharedRotorTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8b98ac';
+  ctx.fillRect(0, 0, 128, 128);
+  const cx = 64;
+  const cy = 64;
+  for (let r = 18; r < 60; r += 3) {
+    ctx.strokeStyle = r % 6 === 0 ? 'rgba(230,238,248,0.28)' : 'rgba(40,48,60,0.25)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Cross-drilled cooling holes + dark inner hat
+  ctx.fillStyle = '#1e242e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    for (const rr of [34, 46, 54]) {
+      const ang = a + (rr - 34) * 0.012;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  sharedRotorTex = tex;
+  return tex;
+}
+
+function createPaintMaterial({ color, roughness = 0.22, metalness = 0.20, clearcoat = 1.0, clearcoatRoughness = 0.045 }) {
   return new THREE.MeshPhysicalMaterial({
     color,
     roughness,
-    metalness,
+    metalness: Math.min(metalness, 0.28),
     clearcoat,
     clearcoatRoughness,
-    envMapIntensity: 1.45,
+    envMapIntensity: 1.28,
   });
 }
 
 function createGlassMaterial(isRear = false) {
   const mat = new THREE.MeshPhysicalMaterial({
-    color: isRear ? 0xffffff : 0x070e1c,
-    roughness: 0.06,
-    metalness: 0.28,
+    color: isRear ? 0xffffff : 0x07101f,
+    roughness: 0.045,
+    metalness: 0.24,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.55,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.85,
   });
   if (isRear) {
     mat.map = createRearGlassTexture();
@@ -42,7 +149,7 @@ function createGlassMaterial(isRear = false) {
   return mat;
 }
 
-// Subtle automotive rear-window defroster lines + glossy dark smoked tint + black frit border
+// Automotive rear-window defroster lines + ceramic dot-matrix frit border + smoked tint reflection
 function createRearGlassTexture() {
   if (sharedRearGlassTex) return sharedRearGlassTex;
   const c = document.createElement('canvas');
@@ -51,17 +158,30 @@ function createRearGlassTexture() {
   const ctx = c.getContext('2d');
 
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#122038');
-  grad.addColorStop(0.45, '#091120');
-  grad.addColorStop(1.0, '#050a14');
+  grad.addColorStop(0.0, '#182b47');
+  grad.addColorStop(0.35, '#0b1424');
+  grad.addColorStop(0.75, '#070d18');
+  grad.addColorStop(1.0, '#04070e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle metallic copper/amber rear window defroster grid lines
-  ctx.fillStyle = 'rgba(210, 145, 95, 0.22)';
-  for (let y = 34; y < 224; y += 17) {
-    ctx.fillRect(20, y, 216, 2);
+  // Fine copper rear window defroster lines + twin vertical busbars
+  ctx.fillStyle = 'rgba(218, 148, 92, 0.20)';
+  for (let y = 38; y < 220; y += 13) {
+    ctx.fillRect(24, y, 208, 1.5);
   }
+  ctx.fillStyle = 'rgba(218, 148, 92, 0.14)';
+  ctx.fillRect(24, 38, 2.5, 182);
+  ctx.fillRect(229.5, 38, 2.5, 182);
+
+  // Subtle ceramic dot-matrix frit band along upper & lower perimeter
+  ctx.fillStyle = 'rgba(6, 8, 14, 0.72)';
+  for (let x = 14; x < 244; x += 6) {
+    ctx.fillRect(x, 12, 3, 3);
+    ctx.fillRect(x, 18, 2.2, 2.2);
+    ctx.fillRect(x, 238, 3, 3);
+  }
+
   // Crisp black ceramic window seal border around edges
   ctx.strokeStyle = '#04060b';
   ctx.lineWidth = 18;
@@ -484,22 +604,40 @@ function addRearWiper(parent, { y, z, angleX = 0.35 }) {
   parent.add(grp);
 }
 
-// Subtle bucket-seat headrests silhouette inside cabin for realism
+// Subtle bucket-seat headrests + motorsport half roll-cage bar inside cabin for realism
 function addInteriorSeats(parent, { z = -0.25, y = 0.98 }) {
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x161a24, roughness: 0.8 });
+  const cageMat = new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.4, metalness: 0.72 });
   for (const side of [-0.34, 0.34]) {
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.34, 0.12), seatMat);
     back.position.set(side, y, z);
     back.rotation.x = -0.18;
     parent.add(back);
   }
+  // Rear harness / roll-cage crossbar visible subtly behind seats
+  const crossBar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.06, 8), cageMat);
+  crossBar.rotation.z = Math.PI / 2;
+  crossBar.position.set(0, y + 0.04, z - 0.36);
+  parent.add(crossBar);
 }
 
 function addRearDiffuser(parent, { z, width, y = 0.23, strakes = 4 }) {
-  const diffMat = new THREE.MeshStandardMaterial({ color: 0x0e1118, roughness: 0.52, metalness: 0.3 });
+  const diffMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createCarbonFiberTexture(),
+    roughness: 0.38,
+    metalness: 0.35,
+    envMapIntensity: 1.15,
+  });
   const pan = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.24), diffMat);
   pan.position.set(0, y, z + 0.06);
   parent.add(pan);
+
+  // Subtle horizontal upper splitter lip separating bumper paint from carbon diffuser
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0x0c0f15, roughness: 0.45, metalness: 0.4 });
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.022, 0.08), lipMat);
+  lip.position.set(0, y + 0.068, z - 0.045);
+  parent.add(lip);
 
   for (let i = 0; i < strakes; i++) {
     const t = strakes === 1 ? 0 : (i / (strakes - 1)) * 2 - 1;
@@ -514,17 +652,36 @@ function addPlates(parent, { region, kana, number, frontZ, frontY, rearZ, rearY 
   const mat = new THREE.MeshBasicMaterial({ map: tex });
   const geo = new THREE.PlaneGeometry(0.42, 0.21);
 
+  // Thin dark license plate backing frame on front
+  const frontFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.235, 0.014),
+    new THREE.MeshStandardMaterial({ color: 0x10131a, roughness: 0.6 })
+  );
+  frontFrame.position.set(0, frontY, frontZ - 0.008);
+  parent.add(frontFrame);
+
   const front = new THREE.Mesh(geo, mat);
   front.position.set(0, frontY, frontZ);
   parent.add(front);
 
-  // Dark recessed rear license plate pocket
-  const pocket = new THREE.Mesh(
-    new THREE.BoxGeometry(0.54, 0.26, 0.04),
-    new THREE.MeshStandardMaterial({ color: 0x0c0e14, roughness: 0.7 })
-  );
+  // Dark recessed rear license plate pocket + upper overhang shadow brow
+  const pocketMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.72 });
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.27, 0.042), pocketMat);
   pocket.position.set(0, rearY, rearZ + 0.018);
   parent.add(pocket);
+
+  const brow = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.024, 0.062), pocketMat);
+  brow.position.set(0, rearY + 0.125, rearZ - 0.002);
+  parent.add(brow);
+
+  // Subtle crisp white LED plate lamp bar tucked under the brow (classic NFS night rear detail!)
+  const lampStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.012, 0.014),
+    new THREE.MeshBasicMaterial({ color: 0xeef5ff })
+  );
+  lampStrip.position.set(0, rearY + 0.112, rearZ - 0.014);
+  lampStrip.name = 'plateLampStrip';
+  parent.add(lampStrip);
 
   const rear = new THREE.Mesh(geo, mat);
   rear.position.set(0, rearY, rearZ - 0.005);
@@ -674,16 +831,22 @@ function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, 
   const radius = 0.34;
   const width = 0.29;
 
-  // Dark inner wheel well liners tucked cleanly inside the fenders
-  const wellGeo = new THREE.CylinderGeometry(radius + 0.035, radius + 0.035, 0.28, 14, 1, false, 0, Math.PI);
+  // Dark inner wheel well liners tucked cleanly inside the fenders (prevents daylight leaking through arches)
+  const wellGeo = new THREE.CylinderGeometry(radius + 0.042, radius + 0.042, 0.34, 14, 1, false, 0, Math.PI);
   wellGeo.rotateZ(Math.PI / 2);
-  const wellMat = new THREE.MeshBasicMaterial({ color: 0x07090e });
+  const wellBackGeo = new THREE.CircleGeometry(radius + 0.03, 14);
+  wellBackGeo.rotateY(Math.PI / 2);
+  const wellMat = new THREE.MeshBasicMaterial({ color: 0x05070b, side: THREE.DoubleSide });
   for (const side of [-1, 1]) {
     for (const wz of [wheelbaseFront, wheelbaseRear]) {
       const well = new THREE.Mesh(wellGeo, wellMat);
-      well.position.set(side * (trackHalf - 0.11), radius, wz);
+      well.position.set(side * (trackHalf - 0.13), radius, wz);
       well.rotation.x = -Math.PI / 2;
       tiltGroup.add(well);
+
+      const backPlate = new THREE.Mesh(wellBackGeo, wellMat);
+      backPlate.position.set(side * (trackHalf - 0.25), radius, wz);
+      tiltGroup.add(backPlate);
     }
   }
 
@@ -704,9 +867,14 @@ function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, 
   barrelGeo.rotateZ(Math.PI / 2);
   const barrelMat = new THREE.MeshStandardMaterial({ color: 0x0a0d13, roughness: 0.55, metalness: 0.3 });
 
-  const rotorGeo = new THREE.CylinderGeometry(radius * 0.52, radius * 0.52, 0.025, 18);
+  const rotorGeo = new THREE.CylinderGeometry(radius * 0.53, radius * 0.53, 0.025, 20);
   rotorGeo.rotateZ(Math.PI / 2);
-  const rotorMat = new THREE.MeshStandardMaterial({ color: 0x9aa8bc, roughness: 0.28, metalness: 0.86 });
+  const rotorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createBrakeRotorTexture(),
+    roughness: 0.24,
+    metalness: 0.88,
+  });
 
   const caliperGeo = new THREE.BoxGeometry(0.055, 0.13, 0.085);
   const caliperMat = new THREE.MeshStandardMaterial({ color: caliperColor, roughness: 0.28, metalness: 0.35 });
@@ -1562,8 +1730,9 @@ function buildR32(tiltGroup, root) {
 // 5. GT86 — Kanata Katagiri's #86 Toyota GT86 (MF Ghost Protagonist!)
 // ============================================================================
 function buildGT86(tiltGroup, root) {
-  const redPaint = createPaintMaterial({ color: 0xd91826, roughness: 0.16, metalness: 0.30, clearcoat: 1.0, clearcoatRoughness: 0.06 });
-  const carbonMat = createPaintMaterial({ color: 0x161a24, roughness: 0.34, metalness: 0.32, clearcoat: 0.72, clearcoatRoughness: 0.14 });
+  const redPaint = createPaintMaterial({ color: 0xc91220, roughness: 0.20, metalness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.045 });
+  const carbonMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: createCarbonFiberTexture(), roughness: 0.36, metalness: 0.32 });
+  const matteGrilleMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.72, metalness: 0.18 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
   const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
@@ -1612,20 +1781,25 @@ function buildGT86(tiltGroup, root) {
   });
   addInteriorSeats(tiltGroup, { z: -0.28, y: 0.96 });
 
-  // Aggressive wide GT86 front grille & sleek flush swept-back LED headlights
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.21, 0.08), carbonMat);
-  grille.position.set(0, 0.36, 2.17);
+  // Aggressive wide GT86 recessed front grille, side brake ducts & flush swept-back LED headlights
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.19, 0.07), matteGrilleMat);
+  grille.position.set(0, 0.36, 2.155);
   tiltGroup.add(grille);
 
   for (const side of [-1, 1]) {
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.14), carbonMat);
-    bezel.position.set(side * 0.56, 0.57, 2.10);
-    bezel.rotation.set(0.24, side * -0.26, side * -0.08);
+    const duct = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.06), matteGrilleMat);
+    duct.position.set(side * 0.67, 0.37, 2.155);
+    duct.rotation.y = side * -0.22;
+    tiltGroup.add(duct);
+
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.075, 0.16), matteGrilleMat);
+    bezel.position.set(side * 0.54, 0.605, 2.06);
+    bezel.rotation.set(0.30, side * -0.20, side * -0.05);
     tiltGroup.add(bezel);
 
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.06), headMat);
-    lamp.position.set(side * 0.57, 0.585, 2.155);
-    lamp.rotation.set(0.24, side * -0.26, side * -0.08);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.05, 0.06), headMat);
+    lamp.position.set(side * 0.55, 0.618, 2.115);
+    lamp.rotation.set(0.30, side * -0.20, side * -0.05);
     tiltGroup.add(lamp);
   }
 
@@ -2123,6 +2297,88 @@ function buildCayman(tiltGroup, root) {
 }
 
 // ============================================================================
+// NFS Automotive Exterior Trim & Micro-Detail Layer (CHMSL 3rd brake light,
+// crisp door panel shutlines & flush handles, shark-fin antennas, F1 center
+// diffuser rain lights, motorsport tow hooks)
+// ============================================================================
+const NFS_DETAIL_SPECS = {
+  ae86:   { chmslY: 1.325, chmslZ: -1.10, sideX: 0.942, handleY: 0.77, handleZ: -0.44, roofY: 1.335, roofZ: -0.78, sharkFin: false, f1Light: false, towHook: false, diffZ: -2.06 },
+  fd3s:   { chmslY: 1.242, chmslZ: -0.94, sideX: 0.962, handleY: 0.75, handleZ: -0.42, roofY: 1.24,  roofZ: -0.62, sharkFin: false, f1Light: false, towHook: true,  diffZ: -2.08 },
+  fc3s:   { chmslY: 1.265, chmslZ: -1.00, sideX: 0.952, handleY: 0.76, handleZ: -0.42, roofY: 1.265, roofZ: -0.68, sharkFin: false, f1Light: false, towHook: false, diffZ: -2.08 },
+  r32:    { chmslY: 1.362, chmslZ: -0.92, sideX: 0.962, handleY: 0.79, handleZ: -0.42, roofY: 1.365, roofZ: -0.60, sharkFin: false, f1Light: false, towHook: false, diffZ: -2.16 },
+  gt86:   { chmslY: 1.265, chmslZ: -0.93, sideX: 0.952, handleY: 0.75, handleZ: -0.40, roofY: 1.268, roofZ: -0.58, sharkFin: true,  f1Light: true,  towHook: true,  diffZ: -2.06 },
+  r35:    { chmslY: 1.368, chmslZ: -0.92, sideX: 0.992, handleY: 0.79, handleZ: -0.40, roofY: 1.368, roofZ: -0.60, sharkFin: true,  f1Light: true,  towHook: true,  diffZ: -2.18 },
+  a110:   { chmslY: 1.228, chmslZ: -0.90, sideX: 0.942, handleY: 0.73, handleZ: -0.40, roofY: 1.228, roofZ: -0.56, sharkFin: true,  f1Light: false, towHook: false, diffZ: -2.02 },
+  cayman: { chmslY: 1.240, chmslZ: -0.92, sideX: 0.962, handleY: 0.74, handleZ: -0.40, roofY: 1.24,  roofZ: -0.58, sharkFin: true,  f1Light: false, towHook: false, diffZ: -2.06 },
+};
+
+function addNfsExteriorDetails(tiltGroup, modelId) {
+  const spec = NFS_DETAIL_SPECS[modelId] || NFS_DETAIL_SPECS.ae86;
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.32, metalness: 0.5 });
+  const chmslMat = new THREE.MeshBasicMaterial({ color: 0x5c0c14 });
+  const f1RainMat = spec.f1Light ? new THREE.MeshBasicMaterial({ color: 0x8e101c }) : null;
+
+  // 1. Crisp 3rd Center High-Mount Brake Light (CHMSL) mounted cleanly at upper rear glass edge
+  const chmslGrp = new THREE.Group();
+  chmslGrp.position.set(0, spec.chmslY, spec.chmslZ);
+  chmslGrp.rotation.x = 0.24;
+  const chmslHouse = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.032, 0.044), trimMat);
+  const chmslLed = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.017, 0.022), chmslMat);
+  chmslLed.position.set(0, 0, -0.018);
+  chmslGrp.add(chmslHouse, chmslLed);
+  tiltGroup.add(chmslGrp);
+
+  // 2. Flush sculpted aero door handles on both flanks
+  const handleGeo = new THREE.BoxGeometry(0.026, 0.026, 0.14);
+  for (const side of [-1, 1]) {
+    const handle = new THREE.Mesh(handleGeo, trimMat);
+    handle.position.set(side * (spec.sideX + 0.002), spec.handleY, spec.handleZ);
+    tiltGroup.add(handle);
+  }
+
+  // 3. Modern gloss-black roof shark-fin antenna on MF Ghost sports cars
+  if (spec.sharkFin) {
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.lineTo(0.18, 0);
+    finShape.lineTo(0.03, 0.075);
+    finShape.lineTo(0, 0.062);
+    finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.022, bevelEnabled: false });
+    finGeo.rotateY(Math.PI / 2);
+    const fin = new THREE.Mesh(finGeo, trimMat);
+    fin.position.set(-0.011, spec.roofY - 0.01, spec.roofZ + 0.08);
+    tiltGroup.add(fin);
+  }
+
+  // 4. F1-style center rear diffuser rain / fog brake light (GT86 & R35 NISMO!)
+  if (spec.f1Light && f1RainMat) {
+    const f1House = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.045), trimMat);
+    f1House.position.set(0, 0.25, spec.diffZ - 0.075);
+    tiltGroup.add(f1House);
+    const f1Led = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.048, 0.02), f1RainMat);
+    f1Led.position.set(0, 0.25, spec.diffZ - 0.095);
+    tiltGroup.add(f1Led);
+  }
+
+  // 5. Anodized motorsport rear tow hook ring tucked neatly clear of twin exhaust tips
+  if (spec.towHook) {
+    const hookMat = new THREE.MeshStandardMaterial({ color: 0xd92638, roughness: 0.28, metalness: 0.72 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.01, 6, 12), hookMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0.28, 0.20, spec.diffZ - 0.09);
+    tiltGroup.add(ring);
+  }
+
+  return {
+    setBrakeActive(active) {
+      chmslMat.color.setHex(active ? 0xff2438 : 0x5c0c14);
+      if (f1RainMat) f1RainMat.color.setHex(active ? 0xff283c : 0x8e101c);
+    },
+  };
+}
+
+// ============================================================================
 // Public Factory: createInitialDCar(modelId, { isPlayer })
 // Supports both Initial D (ae86, fd3s, fc3s, r32) & MF Ghost (gt86, r35, a110, cayman)!
 // ============================================================================
@@ -2131,7 +2387,7 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const tiltGroup = new THREE.Group();
   root.add(tiltGroup);
 
-  const { setNightLights } = addGroundLighting(root, modelId, isPlayer);
+  const { setNightLights: setGroundNightLights } = addGroundLighting(root, modelId, isPlayer);
 
   let parts;
   switch (modelId) {
@@ -2162,6 +2418,11 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
       break;
   }
 
+  const nfsDetails = addNfsExteriorDetails(tiltGroup, modelId);
+
+  // Locate rear license plate lamp strip so it glows crisply at sunset/night
+  const plateLampStrip = tiltGroup.getObjectByName('plateLampStrip');
+
   // Enable real-time directional shadows on opaque chassis & wheel meshes for grounded GTA/NFS realism
   root.traverse((obj) => {
     if (obj.isMesh && obj.material && !obj.material.transparent) {
@@ -2177,9 +2438,15 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
     frontPivots: parts.frontPivots,
     wheelSpins: parts.wheelSpins,
     boostFlames: parts.boostFlames,
-    setNightLights,
+    setNightLights(mode) {
+      setGroundNightLights(mode);
+      if (plateLampStrip) {
+        plateLampStrip.visible = mode !== 'day';
+      }
+    },
     setBrakeLights(active) {
       parts.setBrakeLights(active);
+      nfsDetails.setBrakeActive(active);
     },
   };
 }
