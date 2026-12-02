@@ -2318,10 +2318,12 @@ class Racer {
     this.driftStyle = driftStyle;
     this.track = track;
 
+    const CAR_SCALE = 1.24;
     this.visual = createInitialDCar(id, { isPlayer });
+    this.visual.root.scale.setScalar(CAR_SCALE);
     scene.add(this.visual.root);
 
-    // Exact 2D Oriented Bounding Box half-dimensions matching each car's 3D chassis
+    // Exact 2D Oriented Bounding Box half-dimensions matching each car's scaled 3D chassis
     const footprint = {
       ae86: { halfL: 2.20, halfW: 0.98 },
       fd3s: { halfL: 2.24, halfW: 1.02 },
@@ -2332,8 +2334,8 @@ class Racer {
       a110: { halfL: 2.18, halfW: 1.00 },
       cayman: { halfL: 2.24, halfW: 1.02 },
     }[id] || { halfL: 2.22, halfW: 1.00 };
-    this.halfL = footprint.halfL;
-    this.halfW = footprint.halfW;
+    this.halfL = footprint.halfL * CAR_SCALE;
+    this.halfW = footprint.halfW * CAR_SCALE;
 
     // Precompute curvature-limited + gravity-aware braking speed profile for AI rivals
     this.speedProfile = null;
@@ -2712,7 +2714,7 @@ class Racer {
       }
     }
 
-    const maxLat = this.track.halfWidth - 1.25;
+    const maxLat = this.track.halfWidth - 1.55;
     if (Math.abs(closest.lateral) > maxLat) {
       const sign = Math.sign(closest.lateral);
       const excess = Math.abs(closest.lateral) - maxLat;
@@ -3351,8 +3353,8 @@ function startRace() {
   // Snap camera right behind the player car
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
-  camPos.set(player.x - fx * 10, player.y + 4.2, player.z - fz * 10);
-  camLook.set(player.x + fx * 14, player.y + 1.3, player.z + fz * 14);
+  camPos.set(player.x - fx * 7.4, player.y + 2.85, player.z - fz * 7.4);
+  camLook.set(player.x + fx * 15, player.y + 1.1, player.z + fz * 15);
 
   OVERLAY.classList.add('hidden');
   FINISH_SUMMARY.classList.add('hidden');
@@ -3363,8 +3365,8 @@ function startRace() {
 function testCarOBB(a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
-  // Fast broadphase rejection (max diagonal sum < 5.6m)
-  if (dx * dx + dz * dz > 32.0) return null;
+  // Fast broadphase rejection matching 1.24x scaled car diagonals
+  if (dx * dx + dz * dz > 48.0) return null;
 
   const afx = Math.sin(a.heading);
   const afz = Math.cos(a.heading);
@@ -3414,7 +3416,7 @@ function testCarOBB(a, b) {
 function clampCarInsideGuardrails(car) {
   const closest = track.findClosest(car.x, car.z, car.trackIndex);
   car.y = closest.y;
-  const maxLat = track.halfWidth - 1.25;
+  const maxLat = track.halfWidth - 1.55;
   if (Math.abs(closest.lateral) > maxLat) {
     const sign = Math.sign(closest.lateral);
     const excess = Math.abs(closest.lateral) - maxLat;
@@ -3840,8 +3842,8 @@ function updateCamera(dt) {
 
   // 2. Hood / Bumper Sim Cam aligned to mountain slope
   if (cameraMode === 2) {
-    camera.position.set(player.x + fx * 1.1 + shakeX * 0.35, player.y + 1.54 + vibY + shakeY * 0.35, player.z + fz * 1.1);
-    camera.lookAt(player.x + fx * 26, player.y + 1.12 + slopeSin * 20, player.z + fz * 26);
+    camera.position.set(player.x + fx * 1.35 + shakeX * 0.35, player.y + 1.82 + vibY + shakeY * 0.35, player.z + fz * 1.35);
+    camera.lookAt(player.x + fx * 26, player.y + 1.35 + slopeSin * 20, player.z + fz * 26);
     const hoodFov = 68 + clamp((player.speed / 65) * 8, 0, 8) + (player.nosActive ? 8 : 0);
     camera.fov += (hoodFov - camera.fov) * (1 - Math.exp(-6 * dt));
     camera.updateProjectionMatrix();
@@ -3862,8 +3864,8 @@ function updateCamera(dt) {
   }
 
   const isWide = cameraMode === 3;
-  const distBack = (isWide ? 12.6 : 8.6) + (player.nosActive ? 0.85 : 0);
-  const height = isWide ? 5.0 : 3.35;
+  const distBack = (isWide ? 11.4 : 6.95) + (player.nosActive ? 0.65 : 0);
+  const height = isWide ? 4.4 : 2.65;
 
   const targetCamX = player.x - dirX * distBack;
   const targetCamY = player.y + height - slopeSin * distBack * 0.55;
@@ -3875,9 +3877,9 @@ function updateCamera(dt) {
   camPos.y += (targetCamY - camPos.y) * followY;
   camPos.z += (targetCamZ - camPos.z) * followXZ;
 
-  const lookTargetX = player.x + dirX * 14;
-  const lookTargetY = player.y + 1.2 + slopeSin * 11;
-  const lookTargetZ = player.z + dirZ * 14;
+  const lookTargetX = player.x + dirX * 15;
+  const lookTargetY = player.y + 1.08 + slopeSin * 11;
+  const lookTargetZ = player.z + dirZ * 15;
 
   const lookAlpha = 1 - Math.exp(-14.5 * dt);
   camLook.x += (lookTargetX - camLook.x) * lookAlpha;
@@ -3887,8 +3889,8 @@ function updateCamera(dt) {
   camera.position.set(camPos.x + shakeX, camPos.y + vibY + shakeY, camPos.z);
   camera.lookAt(camLook);
 
-  // Speed-sensitive FOV with longitudinal G-force acceleration expansion
-  const targetFov = 60 + clamp((player.speed / 60) * 14, 0, 14) + (player.nosActive ? 10 : 0);
+  // Tighter cinematic 56-deg motorsport FOV so the car fills the frame boldly while keeping rear tires & exhausts cleanly in view on mobile
+  const targetFov = (isWide ? 62 : 56) + clamp((player.speed / 60) * 11, 0, 11) + (player.nosActive ? 8 : 0);
   camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
   camera.updateProjectionMatrix();
 }

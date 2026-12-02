@@ -176,14 +176,18 @@ export class TougeAudio {
     const ctx = new AudioCtx();
     this.ctx = ctx;
 
-    // Master broadcast-grade protective limiter (-3 dBFS) for loud, crisp mobile & desktop output
+    // Master broadcast-grade protective limiter + comfortable 0.56 output gain for mobile & desktop speakers
     this.masterLimiter = ctx.createDynamicsCompressor();
     this.masterLimiter.threshold.value = -3.5;
     this.masterLimiter.knee.value = 5;
     this.masterLimiter.ratio.value = 14;
     this.masterLimiter.attack.value = 0.0018;
     this.masterLimiter.release.value = 0.075;
-    this.masterLimiter.connect(ctx.destination);
+
+    this.masterOutputGain = ctx.createGain();
+    this.masterOutputGain.gain.value = 0.56;
+    this.masterLimiter.connect(this.masterOutputGain);
+    this.masterOutputGain.connect(ctx.destination);
 
     // Pre-generate white & pink noise buffers
     const sr = ctx.sampleRate;

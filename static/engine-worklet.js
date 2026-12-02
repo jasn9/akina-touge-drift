@@ -94,8 +94,8 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
         runnersR: [0.63, 0.57, 0.58, 0.64],
         intakeGain: 0.62,
         turbGain: 0.22,
-        whineGain: 0.11,
-        headerDrive: 2.35,
+        whineGain: 0.075,
+        headerDrive: 2.25,
       },
       {
         redline: 7750,
@@ -106,8 +106,8 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
         runnersR: [0.52, 0.96, 0.55, 0.99],
         intakeGain: 0.48,
         turbGain: 0.24,
-        whineGain: 0.145, // Stronger sequential race-box whine in MF Ghost GT86!
-        headerDrive: 2.15,
+        whineGain: 0.095,
+        headerDrive: 2.08,
       },
     ];
   }
