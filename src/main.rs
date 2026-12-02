@@ -10,48 +10,48 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-const TRACK_NAME: &str = "Mount Akina Touge Pass";
+const TRACK_NAME: &str = "Mount Akina / Odawara Touge Loop";
 const ROAD_WIDTH: f64 = 22.0;
-const TOTAL_LAPS: u32 = 1;
+const TOTAL_LAPS: u32 = 2;
 const MAX_POST_BODY: usize = 8192;
 
-/// Control points (x, z, elevation_y) forming an authentic Mount Akina (Haruna)
-/// point-to-point mountain touge pass from the Summit (+156m) down steep chutes
-/// and 5 consecutive hairpin switchbacks to the Valley Finish Gate (0m).
-const CONTROL_POINTS: [(f64, f64, f64); 24] = [
-    // Summit Launch Straight (y = 156 -> 149)
-    (0.0, 0.0, 156.0),
-    (0.0, 115.0, 149.0),
-    // High-speed opening sweepers (right -> left -> right)
-    (55.0, 225.0, 140.5),
-    (155.0, 290.0, 131.5),
-    (225.0, 385.0, 121.0),
-    // Steep downhill plunge chute (~10% grade!)
-    (210.0, 500.0, 109.0),
-    (185.0, 610.0, 97.5),
-    // Hairpin 1 (Right switchback)
-    (265.0, 690.0, 90.0),
-    (310.0, 775.0, 83.0),
-    (230.0, 835.0, 76.5),
-    // Hairpin 2 (Left switchback)
-    (115.0, 870.0, 69.5),
-    (70.0, 955.0, 63.0),
-    (150.0, 1020.0, 56.5),
-    // Hairpin 3 (Right switchback)
-    (265.0, 1055.0, 49.5),
-    (310.0, 1140.0, 43.0),
-    (230.0, 1205.0, 36.5),
-    // Hairpin 4 (Left switchback)
-    (110.0, 1240.0, 30.0),
-    (65.0, 1325.0, 24.0),
-    (145.0, 1390.0, 18.5),
-    // Hairpin 5 (Final right switchback exiting the 5-hairpin complex!)
-    (255.0, 1435.0, 13.0),
-    (280.0, 1530.0, 8.5),
-    // Fast valley S-bends & final high-speed gravity sprint to Valley Finish Gate
-    (205.0, 1630.0, 4.5),
-    (140.0, 1735.0, 1.8),
-    (125.0, 1865.0, 0.0),
+/// Control points (x, z, elevation_y) forming a structured closed-loop Japanese
+/// mountain circuit (Mt. Akina / Odawara Pikes Peak):
+///   - Sector 1 (Uphill Climb): Valley Start (0m) -> Eastern mountain ascent (+118m)
+///   - Sector 2 (Summit Crest / MFG Death Area): High-altitude mountain ridge (+118m -> +110m)
+///   - Sector 3 (Downhill Plunge): Western steep downhill chutes & consecutive hairpins (+110m -> 0m)
+const CONTROL_POINTS: [(f64, f64, f64); 28] = [
+    // --- SECTOR 1: VALLEY STRAIGHT & UPHILL MOUNTAIN CLIMB (0m -> +118m) ---
+    (0.0, 0.0, 0.0),
+    (0.0, 145.0, 4.5),
+    (55.0, 275.0, 15.0),
+    (175.0, 355.0, 27.0),
+    (290.0, 435.0, 39.5),
+    (365.0, 545.0, 52.0),
+    (370.0, 680.0, 64.0),
+    (275.0, 780.0, 75.5),
+    (220.0, 890.0, 87.5),
+    (265.0, 1010.0, 99.5),
+    (215.0, 1125.0, 110.0),
+    (105.0, 1185.0, 116.5),
+    // --- SECTOR 2: HIGH-ALTITUDE SUMMIT RIDGE / MFG DEATH AREA (+118m -> +110m) ---
+    (-25.0, 1195.0, 118.0),
+    (-160.0, 1160.0, 116.0),
+    (-275.0, 1075.0, 110.5),
+    // --- SECTOR 3: STEEP DOWNHILL PLUNGE & CONSECUTIVE HAIRPINS (+110m -> 0m) ---
+    (-335.0, 950.0, 98.5),
+    (-320.0, 815.0, 85.5),
+    (-230.0, 730.0, 74.5),
+    (-210.0, 625.0, 64.5),
+    (-305.0, 550.0, 54.0),
+    (-355.0, 445.0, 43.5),
+    (-265.0, 365.0, 33.5),
+    (-235.0, 260.0, 23.5),
+    (-300.0, 150.0, 14.0),
+    (-275.0, 25.0, 6.0),
+    (-195.0, -75.0, 1.8),
+    (-95.0, -125.0, 0.2),
+    (-5.0, -95.0, 0.0),
 ];
 
 struct AiRival {
@@ -94,6 +94,39 @@ const AI_RIVALS: [AiRival; 3] = [
         lane_offset: -3.8,
         skill: 1.02,
         drift_style: 0.72,
+        start_index: 7,
+    },
+];
+
+const MFG_RIVALS: [AiRival; 3] = [
+    AiRival {
+        id: "r35",
+        name: "#9 Shun Aiba (GT-R NISMO)",
+        color: "#f2f5fa",
+        accent: "#e01b24",
+        lane_offset: -3.8,
+        skill: 0.98,
+        drift_style: 0.28,
+        start_index: 3,
+    },
+    AiRival {
+        id: "a110",
+        name: "#4 Sawatari (Alpine A110)",
+        color: "#1a75ff",
+        accent: "#0e1a36",
+        lane_offset: 3.8,
+        skill: 1.01,
+        drift_style: 0.78,
+        start_index: 5,
+    },
+    AiRival {
+        id: "cayman",
+        name: "#12 Beckenbauer (718 Cayman)",
+        color: "#c8d2de",
+        accent: "#181c24",
+        lane_offset: -3.8,
+        skill: 1.03,
+        drift_style: 0.58,
         start_index: 7,
     },
 ];
@@ -145,23 +178,14 @@ fn catmull_rom(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
 
 fn build_touge_track_points(samples_per_segment: usize) -> (Vec<TrackPoint>, f64, f64) {
     let n = CONTROL_POINTS.len();
-    let mut raw_points = Vec::with_capacity((n - 1) * samples_per_segment + 1);
+    let mut raw_points = Vec::with_capacity(n * samples_per_segment);
 
-    for i in 0..(n - 1) {
+    for i in 0..n {
+        let p0 = CONTROL_POINTS[(i + n - 1) % n];
         let p1 = CONTROL_POINTS[i];
-        let p2 = CONTROL_POINTS[i + 1];
-        let p0 = if i == 0 {
-            (2.0 * p1.0 - p2.0, 2.0 * p1.1 - p2.1, 2.0 * p1.2 - p2.2)
-        } else {
-            CONTROL_POINTS[i - 1]
-        };
-        let p3 = if i + 2 >= n {
-            (2.0 * p2.0 - p1.0, 2.0 * p2.1 - p1.1, 2.0 * p2.2 - p1.2)
-        } else {
-            CONTROL_POINTS[i + 2]
-        };
-        let steps = samples_per_segment + usize::from(i == n - 2);
-        for s in 0..steps {
+        let p2 = CONTROL_POINTS[(i + 1) % n];
+        let p3 = CONTROL_POINTS[(i + 2) % n];
+        for s in 0..samples_per_segment {
             let t = s as f64 / samples_per_segment as f64;
             let x = catmull_rom(p0.0, p1.0, p2.0, p3.0, t);
             let z = catmull_rom(p0.1, p1.1, p2.1, p3.1, t);
@@ -175,9 +199,9 @@ fn build_touge_track_points(samples_per_segment: usize) -> (Vec<TrackPoint>, f64
     let mut cumulative_dist = 0.0;
 
     for i in 0..total {
-        let prev_p = raw_points[i.saturating_sub(1)];
+        let prev_p = raw_points[(i + total - 1) % total];
         let curr_p = raw_points[i];
-        let next_p = raw_points[(i + 1).min(total - 1)];
+        let next_p = raw_points[(i + 1) % total];
 
         if i > 0 {
             let dx_s = curr_p.0 - prev_p.0;
@@ -195,19 +219,15 @@ fn build_touge_track_points(samples_per_segment: usize) -> (Vec<TrackPoint>, f64
         }
 
         // Signed curvature via heading change between incoming and outgoing segments
-        let curvature = if i > 0 && i < total - 1 {
-            let (v1x, v1z) = (curr_p.0 - prev_p.0, curr_p.2 - prev_p.2);
-            let (v2x, v2z) = (next_p.0 - curr_p.0, next_p.2 - curr_p.2);
-            let l1 = v1x.hypot(v1z).max(1e-9);
-            let l2 = v2x.hypot(v2z).max(1e-9);
-            let cross = (v1x * v2z - v1z * v2x) / (l1 * l2);
-            let dot = ((v1x * v2x + v1z * v2z) / (l1 * l2)).clamp(-1.0, 1.0);
-            let angle = cross.atan2(dot);
-            let avg_seg = 0.5 * (l1 + l2);
-            angle / avg_seg.max(0.001)
-        } else {
-            0.0
-        };
+        let (v1x, v1z) = (curr_p.0 - prev_p.0, curr_p.2 - prev_p.2);
+        let (v2x, v2z) = (next_p.0 - curr_p.0, next_p.2 - curr_p.2);
+        let l1 = v1x.hypot(v1z).max(1e-9);
+        let l2 = v2x.hypot(v2z).max(1e-9);
+        let cross = (v1x * v2z - v1z * v2x) / (l1 * l2);
+        let dot = ((v1x * v2x + v1z * v2z) / (l1 * l2)).clamp(-1.0, 1.0);
+        let angle = cross.atan2(dot);
+        let avg_seg = 0.5 * (l1 + l2);
+        let curvature = angle / avg_seg.max(0.001);
 
         points.push(TrackPoint {
             x: round_decimals(curr_p.0, 3),
@@ -220,8 +240,12 @@ fn build_touge_track_points(samples_per_segment: usize) -> (Vec<TrackPoint>, f64
         });
     }
 
-    let total_length = round_decimals(cumulative_dist, 2);
-    let elevation_drop = round_decimals(raw_points[0].1 - raw_points[total - 1].1, 2);
+    let last_dx = raw_points[0].0 - raw_points[total - 1].0;
+    let last_dz = raw_points[0].2 - raw_points[total - 1].2;
+    let total_length = round_decimals(cumulative_dist + last_dx.hypot(last_dz), 2);
+    let max_y = raw_points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    let min_y = raw_points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let elevation_drop = round_decimals(max_y - min_y, 2);
 
     (points, total_length, elevation_drop)
 }
@@ -246,29 +270,8 @@ fn escape_json_str(s: &str) -> String {
     out
 }
 
-fn build_track_json() -> String {
-    let (points, total_length, elevation_drop) = build_touge_track_points(16);
-    let mut json = String::with_capacity(points.len() * 96 + 1024);
-
-    json.push_str("{\"name\":");
-    json.push_str(&escape_json_str(TRACK_NAME));
-    json.push_str(&format!(
-        ",\"roadWidth\":{},\"totalLaps\":{},\"isLoop\":false,\"elevationDrop\":{},\"totalLength\":{},\"points\":[",
-        ROAD_WIDTH, TOTAL_LAPS, elevation_drop, total_length
-    ));
-
-    for (idx, p) in points.iter().enumerate() {
-        if idx > 0 {
-            json.push(',');
-        }
-        json.push_str(&format!(
-            "{{\"x\":{},\"y\":{},\"z\":{},\"tx\":{},\"tz\":{},\"curvature\":{},\"dist\":{}}}",
-            p.x, p.y, p.z, p.tx, p.tz, p.curvature, p.dist
-        ));
-    }
-
-    json.push_str("],\"rivals\":[");
-    for (idx, r) in AI_RIVALS.iter().enumerate() {
+fn push_rivals_json(json: &mut String, rivals: &[AiRival]) {
+    for (idx, r) in rivals.iter().enumerate() {
         if idx > 0 {
             json.push(',');
         }
@@ -284,6 +287,33 @@ fn build_track_json() -> String {
             r.start_index
         ));
     }
+}
+
+fn build_track_json() -> String {
+    let (points, total_length, elevation_drop) = build_touge_track_points(14);
+    let mut json = String::with_capacity(points.len() * 96 + 1536);
+
+    json.push_str("{\"name\":");
+    json.push_str(&escape_json_str(TRACK_NAME));
+    json.push_str(&format!(
+        ",\"roadWidth\":{},\"totalLaps\":{},\"isLoop\":true,\"elevationDrop\":{},\"totalLength\":{},\"points\":[",
+        ROAD_WIDTH, TOTAL_LAPS, elevation_drop, total_length
+    ));
+
+    for (idx, p) in points.iter().enumerate() {
+        if idx > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"x\":{},\"y\":{},\"z\":{},\"tx\":{},\"tz\":{},\"curvature\":{},\"dist\":{}}}",
+            p.x, p.y, p.z, p.tx, p.tz, p.curvature, p.dist
+        ));
+    }
+
+    json.push_str("],\"rivals\":[");
+    push_rivals_json(&mut json, &AI_RIVALS);
+    json.push_str("],\"mfgRivals\":[");
+    push_rivals_json(&mut json, &MFG_RIVALS);
     json.push_str("]}");
     json
 }
@@ -1006,15 +1036,15 @@ mod tests {
 
     #[test]
     fn track_spline_matches_expected_geometry() {
-        let (points, total_len, elevation_drop) = build_touge_track_points(16);
-        assert_eq!(points.len(), 23 * 16 + 1);
-        assert!((total_len - 2613.6).abs() < 3.0, "total_len was {}", total_len);
-        assert!((elevation_drop - 156.0).abs() < 0.1, "elevation_drop was {}", elevation_drop);
+        let (points, total_len, elevation_drop) = build_touge_track_points(14);
+        assert_eq!(points.len(), 28 * 14);
+        assert!((total_len - 3592.5).abs() < 4.0, "total_len was {}", total_len);
+        assert!((elevation_drop - 118.4).abs() < 1.0, "elevation_drop was {}", elevation_drop);
         let max_curv = points
             .iter()
             .map(|p| p.curvature.abs())
             .fold(0.0_f64, f64::max);
-        assert!(max_curv > 0.03 && max_curv < 0.045, "max_curv was {}", max_curv);
+        assert!(max_curv > 0.025 && max_curv < 0.038, "max_curv was {}", max_curv);
     }
 
     #[test]
@@ -1023,8 +1053,9 @@ mod tests {
         let parsed = JsonParser::new(&json).parse().expect("valid track json");
         let obj = parsed.as_obj().unwrap();
         assert_eq!(obj.get("name").and_then(|v| v.as_str()), Some(TRACK_NAME));
-        assert_eq!(obj.get("points").and_then(|v| v.as_arr()).unwrap().len(), 369);
+        assert_eq!(obj.get("points").and_then(|v| v.as_arr()).unwrap().len(), 392);
         assert_eq!(obj.get("rivals").and_then(|v| v.as_arr()).unwrap().len(), 3);
+        assert_eq!(obj.get("mfgRivals").and_then(|v| v.as_arr()).unwrap().len(), 3);
     }
 
     #[test]

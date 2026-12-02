@@ -45,10 +45,17 @@ const OVERLAY_SUBTITLE = document.getElementById('overlay-subtitle');
 const SUM_POS = document.getElementById('sum-pos');
 const SUM_TIME = document.getElementById('sum-time');
 const SUM_DRIFT = document.getElementById('sum-drift');
-const BTN_DOWNHILL = document.getElementById('btn-downhill');
-const BTN_UPHILL = document.getElementById('btn-uphill');
+const OVERLAY_BADGE = document.getElementById('overlay-badge');
+const BTN_MODE_INITIALD = document.getElementById('btn-mode-initiald');
+const BTN_MODE_MFG = document.getElementById('btn-mode-mfg');
+const BTN_THEME_DAY = document.getElementById('btn-theme-day');
+const BTN_THEME_SUNSET = document.getElementById('btn-theme-sunset');
+const BTN_THEME_NIGHT = document.getElementById('btn-theme-night');
+const SECTOR_ALERT = document.getElementById('sector-alert');
+const SECTOR_ALERT_TAG = document.getElementById('sector-alert-tag');
+const SECTOR_ALERT_TEXT = document.getElementById('sector-alert-text');
 
-// Effective gravitational acceleration along Mount Akina slopes (m/s² in game scale)
+// Effective gravitational acceleration along mountain slopes (m/s² in game scale)
 const GRAVITY_ACCEL = 58.0;
 
 // ---- Input State ----
@@ -63,7 +70,9 @@ const keys = {
 
 let cameraMode = 0; // 0: Chase, 1: Wide Drift, 2: Hood
 let soundEnabled = true;
-let routeMode = 'downhill'; // 'downhill' (Summit -> Valley) or 'uphill' (Valley -> Summit)
+let gameMode = 'initiald'; // 'initiald' (Mt. Akina AE86) or 'mfg' (MF Ghost #86 GT86)
+let skyTheme = 'night';    // 'day', 'sunset', or 'night'
+let envCtrl = null;        // Dynamic theme & volcanic fog controller returned by buildEnvironment
 
 // ---- Audio Engine (Realistic Waveshaped Combustion + Turbo BOV + Road Rush + Dual-Band Screech + NOS) ----
 class TougeAudio {
@@ -442,13 +451,23 @@ class TougeTrack {
     this.roadWidth = data.roadWidth;
     this.halfWidth = data.roadWidth * 0.5;
     this.isLoop = data.isLoop !== false;
-    this.totalLaps = this.isLoop ? (data.totalLaps || 3) : 1;
+    this.totalLaps = this.isLoop ? (data.totalLaps || 2) : 1;
     this.elevationDrop = data.elevationDrop || 0;
     this.rivals = data.rivals || [];
+    this.mfgRivals = data.mfgRivals || [];
     this.basePoints = data.points;
     this.direction = 'downhill';
 
     this.setDirection('downhill');
+  }
+
+  // Classify track index into Mountain Sector:
+  // Sector 1: Uphill Climb (0..38%), Sector 2: Summit Ridge / MFG Death Area (38..54%), Sector 3: Downhill Hairpins (54..100%)
+  getSector(idx) {
+    const frac = ((idx % this.n) + this.n) % this.n / Math.max(1, this.n);
+    if (frac < 0.39) return 1;
+    if (frac < 0.54) return 2;
+    return 3;
   }
 
   // Switch active racing direction between 'downhill' (Summit -> Valley) and 'uphill' (Valley -> Summit)
@@ -828,33 +847,79 @@ function createLampHaloTexture(innerRgba, midRgba) {
   return tex;
 }
 
-function createSkyDomeTexture() {
+function createSkyDomeTexture(theme = 'night') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d');
-  // Deep NFS Carbon midnight sky -> electric blue twilight -> subtle warm city horizon glow
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#030611');
-  grad.addColorStop(0.38, '#081228');
-  grad.addColorStop(0.62, '#132145');
-  grad.addColorStop(0.76, '#26254a');
-  grad.addColorStop(0.84, '#362742');
-  grad.addColorStop(1.0, '#070a14');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
 
-  // Subtle cyan & sodium horizon clouds
-  for (let i = 0; i < 18; i++) {
-    const x = Math.random() * 512;
-    const y = 148 + Math.random() * 44;
-    const rx = 40 + Math.random() * 90;
-    const g = ctx.createRadialGradient(x, y, 2, x, y, rx);
-    const col = i % 2 === 0 ? 'rgba(56, 200, 255, 0.10)' : 'rgba(255, 166, 76, 0.11)';
-    g.addColorStop(0, col);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - rx, y - 24, rx * 2, 48);
+  if (theme === 'day') {
+    // Crisp Hakone / Akina sunlit azure mountain sky
+    grad.addColorStop(0.0, '#1355b8');
+    grad.addColorStop(0.32, '#3d8be0');
+    grad.addColorStop(0.62, '#86c5f7');
+    grad.addColorStop(0.78, '#cbe7ff');
+    grad.addColorStop(0.86, '#e6f3fc');
+    grad.addColorStop(1.0, '#8ba8b8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Soft bright alpine cumulus clouds
+    for (let i = 0; i < 28; i++) {
+      const x = (i * 53) % 512;
+      const y = 95 + ((i * 29) % 72);
+      const rx = 38 + ((i * 19) % 68);
+      const g = ctx.createRadialGradient(x, y, 4, x, y, rx);
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+      g.addColorStop(0.55, 'rgba(242, 249, 255, 0.34)');
+      g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - rx, y - 28, rx * 2, 56);
+    }
+  } else if (theme === 'sunset') {
+    // Golden-hour Japanese touge dusk sky
+    grad.addColorStop(0.0, '#151236');
+    grad.addColorStop(0.34, '#472252');
+    grad.addColorStop(0.58, '#b53f46');
+    grad.addColorStop(0.74, '#f07b38');
+    grad.addColorStop(0.84, '#ffc668');
+    grad.addColorStop(1.0, '#2b1926');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    for (let i = 0; i < 20; i++) {
+      const x = (i * 61) % 512;
+      const y = 132 + ((i * 23) % 56);
+      const rx = 45 + ((i * 17) % 85);
+      const g = ctx.createRadialGradient(x, y, 3, x, y, rx);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(255, 198, 108, 0.42)' : 'rgba(255, 104, 88, 0.32)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - rx, y - 24, rx * 2, 48);
+    }
+  } else {
+    // Deep Initial D midnight canyon sky
+    grad.addColorStop(0.0, '#030611');
+    grad.addColorStop(0.38, '#081228');
+    grad.addColorStop(0.62, '#132145');
+    grad.addColorStop(0.76, '#26254a');
+    grad.addColorStop(0.84, '#362742');
+    grad.addColorStop(1.0, '#070a14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    for (let i = 0; i < 18; i++) {
+      const x = (i * 59) % 512;
+      const y = 148 + ((i * 17) % 44);
+      const rx = 40 + ((i * 29) % 85);
+      const g = ctx.createRadialGradient(x, y, 2, x, y, rx);
+      const col = i % 2 === 0 ? 'rgba(56, 200, 255, 0.10)' : 'rgba(255, 166, 76, 0.11)';
+      g.addColorStop(0, col);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - rx, y - 24, rx * 2, 48);
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -862,32 +927,58 @@ function createSkyDomeTexture() {
   return tex;
 }
 
-// Procedural midnight reflection map so clearcoat cars & wet asphalt gleam with streetlights
-function createNightEnvMap(renderer) {
+// Theme-matched procedural reflection map so clearcoat paint & glass gleam realistically in Day, Sunset, and Night!
+function createThemeEnvMap(renderer, theme = 'night') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d');
-
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#09142c');
-  grad.addColorStop(0.42, '#1d3c72');
-  grad.addColorStop(0.51, '#6ad4ff');
-  grad.addColorStop(0.57, '#2b4776');
-  grad.addColorStop(0.72, '#111828');
-  grad.addColorStop(1.0, '#060912');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
 
-  // Crisp overhead streetlamp & moonlight specular reflection strips across upper hemisphere
-  ctx.fillStyle = 'rgba(225, 240, 255, 0.92)';
-  for (let x = 28; x < 512; x += 64) {
-    ctx.fillRect(x, 62, 18, 7);
-    ctx.fillRect(x + 26, 94, 22, 4);
-  }
-  ctx.fillStyle = 'rgba(110, 228, 255, 0.78)';
-  for (let x = 12; x < 512; x += 96) {
-    ctx.fillRect(x, 118, 30, 4);
+  if (theme === 'day') {
+    grad.addColorStop(0.0, '#2a76dc');
+    grad.addColorStop(0.42, '#9ed4ff');
+    grad.addColorStop(0.51, '#ffffff');
+    grad.addColorStop(0.58, '#66886e');
+    grad.addColorStop(0.76, '#39464d');
+    grad.addColorStop(1.0, '#222830');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = 'rgba(255, 255, 245, 0.95)';
+    ctx.beginPath();
+    ctx.arc(380, 66, 26, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme === 'sunset') {
+    grad.addColorStop(0.0, '#261b4a');
+    grad.addColorStop(0.42, '#c85442');
+    grad.addColorStop(0.51, '#ffcf78');
+    grad.addColorStop(0.58, '#5a3240');
+    grad.addColorStop(0.76, '#231a26');
+    grad.addColorStop(1.0, '#120d16');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = 'rgba(255, 218, 132, 0.92)';
+    ctx.beginPath();
+    ctx.arc(360, 110, 30, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    grad.addColorStop(0.0, '#09142c');
+    grad.addColorStop(0.42, '#1d3c72');
+    grad.addColorStop(0.51, '#6ad4ff');
+    grad.addColorStop(0.57, '#2b4776');
+    grad.addColorStop(0.72, '#111828');
+    grad.addColorStop(1.0, '#060912');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = 'rgba(225, 240, 255, 0.92)';
+    for (let x = 28; x < 512; x += 64) {
+      ctx.fillRect(x, 62, 18, 7);
+      ctx.fillRect(x + 26, 94, 22, 4);
+    }
+    ctx.fillStyle = 'rgba(110, 228, 255, 0.78)';
+    for (let x = 12; x < 512; x += 96) {
+      ctx.fillRect(x, 118, 30, 4);
+    }
   }
 
   const equirect = new THREE.CanvasTexture(c);
@@ -901,42 +992,50 @@ function createNightEnvMap(renderer) {
   return envTex;
 }
 
-// ---- 3D Environment Builder (Mount Akina Mountain Pass: Summit +156m -> Valley 0m) ----
-function buildEnvironment(scene, track) {
+// ---- 3D Structured Mountain Environment Builder (Central Mountain Massif + Uphill/Downhill Loop + Themes) ----
+function buildEnvironment(scene, track, renderer) {
   const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
   const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
 
-  // Deep NFS midnight fog (lighter so you see winding mountain switchbacks below/above!)
-  scene.background = new THREE.Color(0x060b18);
-  scene.fog = new THREE.FogExp2(0x080f22, 0.00145);
+  const skyTextures = {
+    day: createSkyDomeTexture('day'),
+    sunset: createSkyDomeTexture('sunset'),
+    night: createSkyDomeTexture('night'),
+  };
+  const envMaps = {
+    day: createThemeEnvMap(renderer, 'day'),
+    sunset: createThemeEnvMap(renderer, 'sunset'),
+    night: createThemeEnvMap(renderer, 'night'),
+  };
 
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(2100, 28, 20),
-    new THREE.MeshBasicMaterial({ map: createSkyDomeTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
-  );
-  skyDome.position.set(cx, 70, cz);
+  scene.background = new THREE.Color(0x060b18);
+  const fog = new THREE.FogExp2(0x080f22, 0.00125);
+  scene.fog = fog;
+
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTextures.night, side: THREE.BackSide, fog: false, depthWrite: false });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2400, 32, 22), skyMat);
+  skyDome.position.set(cx, 60, cz);
   scene.add(skyDome);
 
-  // Lights: cool moonlit fill + crisp key + warm sodium rim
+  // Dynamic Scene Lights
   const hemi = new THREE.HemisphereLight(0x7aa4f0, 0x162028, 1.15);
   scene.add(hemi);
 
-  const moonLight = new THREE.DirectionalLight(0xd8e8ff, 1.25);
-  moonLight.position.set(cx + 260, 420, cz - 320);
-  scene.add(moonLight);
+  const keyLight = new THREE.DirectionalLight(0xd8e8ff, 1.25);
+  keyLight.position.set(cx + 340, 460, cz - 280);
+  scene.add(keyLight);
 
-  const sodiumRimLight = new THREE.DirectionalLight(0xffcb88, 0.72);
-  sodiumRimLight.position.set(cx - 240, 260, cz + 280);
-  scene.add(sodiumRimLight);
+  const rimLight = new THREE.DirectionalLight(0xffcb88, 0.72);
+  rimLight.position.set(cx - 280, 260, cz + 320);
+  scene.add(rimLight);
 
-  // Moon & halo + Stars high over Mount Akina
+  // Moon & Halo (Night) + Sun & Halo (Day / Sunset)
+  const moonGroup = new THREE.Group();
   const moonMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(32, 20, 20),
+    new THREE.SphereGeometry(34, 20, 20),
     new THREE.MeshBasicMaterial({ color: 0xf2f7ff, fog: false })
   );
-  moonMesh.position.set(cx + 680, 560, cz - 520);
-  scene.add(moonMesh);
-
+  moonMesh.position.set(cx + 760, 590, cz - 540);
   const moonHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: createLampHaloTexture('rgba(200,232,255,0.55)', 'rgba(90,165,255,0.18)'),
@@ -946,14 +1045,32 @@ function buildEnvironment(scene, track) {
     })
   );
   moonHalo.position.copy(moonMesh.position);
-  moonHalo.scale.set(220, 220, 1);
-  scene.add(moonHalo);
+  moonHalo.scale.set(240, 240, 1);
+  moonGroup.add(moonMesh, moonHalo);
+  scene.add(moonGroup);
 
+  const sunGroup = new THREE.Group();
+  const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff4cf, fog: false });
+  const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(48, 22, 22), sunMat);
+  sunMesh.position.set(cx + 820, 620, cz + 680);
+  const sunHaloMat = new THREE.SpriteMaterial({
+    map: createLampHaloTexture('rgba(255,235,175,0.75)', 'rgba(255,170,80,0.22)'),
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const sunHalo = new THREE.Sprite(sunHaloMat);
+  sunHalo.position.copy(sunMesh.position);
+  sunHalo.scale.set(360, 360, 1);
+  sunGroup.add(sunMesh, sunHalo);
+  scene.add(sunGroup);
+
+  // Starfield (Night only)
   const starPos = [];
   for (let i = 0; i < 850; i++) {
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.random() * Math.PI * 0.44;
-    const r = 1650;
+    const r = 1850;
     starPos.push(
       cx + r * Math.cos(theta) * Math.cos(phi),
       190 + r * Math.sin(phi),
@@ -968,7 +1085,7 @@ function buildEnvironment(scene, track) {
   );
   scene.add(stars);
 
-  // Twinkling Shibukawa / Gunma valley city lights glowing far below Mt. Akina!
+  // Twinkling Valley City Lights (Night & Sunset)
   const cityPos = [];
   const cityCols = [];
   const palette = [
@@ -979,8 +1096,8 @@ function buildEnvironment(scene, track) {
   ];
   for (let i = 0; i < 950; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const dist = 420 + Math.random() * 980;
-    cityPos.push(cx + Math.cos(angle) * dist, -26 + Math.random() * 8, cz + 260 + Math.sin(angle) * dist);
+    const dist = 560 + Math.random() * 1050;
+    cityPos.push(cx + Math.cos(angle) * dist, -20 + Math.random() * 6, cz + Math.sin(angle) * dist);
     const col = palette[i % palette.length];
     cityCols.push(col.r, col.g, col.b);
   }
@@ -993,32 +1110,88 @@ function buildEnvironment(scene, track) {
   );
   scene.add(cityLights);
 
-  // Base dark valley ground far below the mountain pass
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(5200, 5200),
-    new THREE.MeshLambertMaterial({ color: 0x070e12 })
-  );
+  // ---- Structured Japanese Mountain Terrain (Central Mountain Peak + Volcanic Range + Lake Ashi Basin) ----
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0x0a1416 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(5800, 5800), groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, -34, cz);
+  ground.position.set(cx, -26, cz);
   scene.add(ground);
 
-  // Towering dark Mount Haruna / Akina volcanic peaks framing the pass in the distance
-  const peakMat = new THREE.MeshLambertMaterial({ color: 0x0b161b });
-  const peaks = [
-    [cx - 640, 120, 120, 320, 360],
-    [cx - 580, 95, 760, 290, 310],
-    [cx - 620, 75, 1450, 310, 270],
-    [cx + 680, 130, 260, 340, 380],
-    [cx + 720, 100, 1020, 310, 300],
-    [cx - 180, 145, -420, 360, 410],
+  // Scenic Lake Ashi / Mountain Valley Lake shimmering on the far side of the valley
+  const lakeMat = new THREE.MeshStandardMaterial({
+    color: 0x0c243c,
+    roughness: 0.16,
+    metalness: 0.55,
+    envMapIntensity: 1.4,
+  });
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(680, 32), lakeMat);
+  lake.rotation.x = -Math.PI / 2;
+  lake.position.set(cx + 880, -24.5, cz + 720);
+  scene.add(lake);
+
+  // Organically sculpted Japanese volcanic mountain massif (multi-ridge rounded slopes, no sharp triangles!)
+  const createMountainGeometry = (radius, height, seed = 1, isVolcano = false) => {
+    const radialSegs = 22;
+    const heightSegs = 10;
+    const geo = new THREE.CylinderGeometry(isVolcano ? radius * 0.10 : radius * 0.06, radius, height, radialSegs, heightSegs, false);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const t = (vy + height * 0.5) / height; // 0 at base, 1 at summit
+      const ang = Math.atan2(vz, vx);
+      const r = Math.hypot(vx, vz);
+      // Natural concave Japanese volcano / mountain bell curve + gentle organic ridges
+      const ridge =
+        1.0 +
+        0.13 * Math.sin(ang * 3 + seed * 1.7) * (1 - t * 0.55) +
+        0.07 * Math.cos(ang * 5 - seed * 2.3) * (1 - t * 0.4);
+      const bell = isVolcano
+        ? Math.pow(1 - t * 0.88, 1.32)
+        : Math.pow(1 - t * 0.92, 0.82);
+      const targetR = r > 0.001 ? radius * bell * ridge : 0;
+      const scale = r > 0.001 ? targetR / r : 1;
+      // Gently crown summit so it looks like a natural mountain crest
+      const summitSoft = t > 0.95 ? -height * 0.025 * (isVolcano ? 1.2 : 0.6) : 0;
+      pos.setXYZ(i, vx * scale, vy + summitSoft, vz * scale);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const mountainMat = new THREE.MeshLambertMaterial({ color: 0x10221e, flatShading: true });
+  const mountainRockMat = new THREE.MeshLambertMaterial({ color: 0x1b242c, flatShading: true });
+  const snowCapMat = new THREE.MeshLambertMaterial({ color: 0x9cb4c8, flatShading: true });
+
+  const centralMassif = [
+    // Main Akina / Hakone central forested mountain massif rising inside the loop!
+    { x: 5, y: 74, z: 650, r: 225, h: 215, seed: 1.2, mat: mountainMat },
+    { x: -24, y: 58, z: 860, r: 190, h: 175, seed: 2.5, mat: mountainRockMat },
+    { x: 48, y: 48, z: 455, r: 185, h: 155, seed: 3.8, mat: mountainMat },
+    { x: -38, y: 38, z: 325, r: 155, h: 128, seed: 4.9, mat: mountainMat },
+    // Distant iconic Mt. Fuji snow-capped volcanic cone + surrounding Hakone/Haruna ridge range
+    { x: cx - 920, y: 145, z: cz + 780, r: 580, h: 410, seed: 0.7, mat: mountainRockMat, snow: true },
+    { x: cx - 780, y: 88, z: 120, r: 380, h: 255, seed: 5.4, mat: mountainMat },
+    { x: cx + 840, y: 96, z: 180, r: 400, h: 270, seed: 6.1, mat: mountainMat },
+    { x: cx + 920, y: 105, z: 1080, r: 420, h: 285, seed: 7.3, mat: mountainMat },
+    { x: cx - 120, y: 110, z: 1820, r: 470, h: 305, seed: 8.2, mat: mountainMat },
+    { x: cx + 180, y: 82, z: -640, r: 420, h: 245, seed: 9.0, mat: mountainMat },
   ];
-  for (const [px, py, pz, pr, ph] of peaks) {
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(pr, ph, 7), peakMat);
-    peak.position.set(px, py, pz);
+
+  for (const m of centralMassif) {
+    const peak = new THREE.Mesh(createMountainGeometry(m.r, m.h, m.seed, Boolean(m.snow)), m.mat);
+    peak.position.set(m.x, m.y, m.z);
     scene.add(peak);
+    if (m.snow) {
+      // Iconic Mt. Fuji snow cap cleanly crowning the upper volcanic slope!
+      const cap = new THREE.Mesh(createMountainGeometry(m.r * 0.46, m.h * 0.37, m.seed, true), snowCapMat);
+      cap.position.set(m.x, m.y + m.h * 0.335, m.z);
+      scene.add(cap);
+    }
   }
 
-  // ---- Build Continuous Road Ribbon + Deep Canyon Embankments + Guardrails ----
+  // ---- Build Continuous Closed-Loop Road Ribbon + Mountain Embankments + Guardrails ----
   const pts = track.basePoints;
   const n = pts.length;
   const isLoop = track.isLoop;
@@ -1044,7 +1217,6 @@ function buildEnvironment(scene, track) {
       vAccum += Math.hypot(p.x - prev.x, p.z - prev.z) / 18;
     }
 
-    // Left edge (road - right * halfW) and Right edge (road + right * halfW)
     const lx = p.x - r.x * halfW;
     const lz = p.z - r.z * halfW;
     const rx = p.x + r.x * halfW;
@@ -1054,17 +1226,16 @@ function buildEnvironment(scene, track) {
     roadPositions.push(rx, p.y + 0.04, rz);
     roadUVs.push(0, vAccum, 1, vAccum);
 
-    // Steep dark mountain embankment skirts framing the canyon sides
-    const outerL = halfW + 24;
-    const outerR = halfW + 24;
+    // Steep terraced mountain embankment skirts connecting road cleanly into the hillside
+    const outerL = halfW + 28;
+    const outerR = halfW + 28;
     bankPositions.push(lx, p.y - 0.06, lz);
-    bankPositions.push(p.x - r.x * outerL, p.y - 24.0, p.z - r.z * outerL);
+    bankPositions.push(p.x - r.x * outerL, p.y - 26.0, p.z - r.z * outerL);
     bankPositions.push(rx, p.y - 0.06, rz);
-    bankPositions.push(p.x + r.x * outerR, p.y - 24.0, p.z + r.z * outerR);
+    bankPositions.push(p.x + r.x * outerR, p.y - 26.0, p.z + r.z * outerR);
 
     if (i < segCount) {
       const base = i * 2;
-      // Upward-facing winding: (L0, R0, L1) & (R0, R1, L1)
       roadIndices.push(base, base + 1, base + 2);
       roadIndices.push(base + 1, base + 3, base + 2);
 
@@ -1075,7 +1246,7 @@ function buildEnvironment(scene, track) {
       bankIndices.push(b + 3, b + 7, b + 6);
     }
 
-    if (isLoop ? i < n : i < n) {
+    if (i < n) {
       const railW = halfW + 0.55;
       leftRailPts.push(new THREE.Vector3(p.x - r.x * railW, p.y + 0.72, p.z - r.z * railW));
       rightRailPts.push(new THREE.Vector3(p.x + r.x * railW, p.y + 0.72, p.z + r.z * railW));
@@ -1088,29 +1259,23 @@ function buildEnvironment(scene, track) {
   roadGeo.setIndex(roadIndices);
   roadGeo.computeVertexNormals();
 
-  const roadMesh = new THREE.Mesh(
-    roadGeo,
-    new THREE.MeshStandardMaterial({
-      map: createAsphaltTexture(),
-      roughnessMap: createAsphaltRoughnessTexture(),
-      roughness: 0.44,
-      metalness: 0.24,
-      envMapIntensity: 1.15,
-    })
-  );
-  scene.add(roadMesh);
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: createAsphaltTexture(),
+    roughnessMap: createAsphaltRoughnessTexture(),
+    roughness: 0.44,
+    metalness: 0.24,
+    envMapIntensity: 1.15,
+  });
+  scene.add(new THREE.Mesh(roadGeo, roadMat));
 
   const bankGeo = new THREE.BufferGeometry();
   bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPositions, 3));
   bankGeo.setIndex(bankIndices);
   bankGeo.computeVertexNormals();
-  const bankMesh = new THREE.Mesh(
-    bankGeo,
-    new THREE.MeshLambertMaterial({ color: 0x0f1c1b, side: THREE.DoubleSide })
-  );
-  scene.add(bankMesh);
+  const bankMat = new THREE.MeshLambertMaterial({ color: 0x0f1f1c, side: THREE.DoubleSide });
+  scene.add(new THREE.Mesh(bankGeo, bankMat));
 
-  // Guardrails (continuous steel beams + posts)
+  // Guardrails
   const railMat = new THREE.MeshStandardMaterial({
     color: 0xc8d4e8,
     metalness: 0.72,
@@ -1126,7 +1291,7 @@ function buildEnvironment(scene, track) {
     scene.add(tube);
   }
 
-  // Posts, Apex Curbs, Hairpin Neon Chevron Signs, Streetlights with Halos & Road Pools, and Pine Trees
+  // Posts, Curbs, Chevrons, Streetlights (toggleable for Day vs Night!), and Alpine Pine Trees
   const postPositions = [];
   const curbRedMat = new THREE.MeshBasicMaterial({ color: 0xff2e4c });
   const curbWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
@@ -1156,10 +1321,13 @@ function buildEnvironment(scene, track) {
     depthWrite: false,
   });
 
+  const nightLampsGroup = new THREE.Group();
+  scene.add(nightLampsGroup);
+
   const treeTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 3.2, 6);
-  const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x302218 });
+  const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x35251a });
   const treeConeGeo = new THREE.ConeGeometry(3.4, 9.5, 7);
-  const treeConeMat = new THREE.MeshLambertMaterial({ color: 0x0e2a20 });
+  const treeConeMat = new THREE.MeshLambertMaterial({ color: 0x0f2d22 });
 
   const treesToPlace = [];
 
@@ -1168,16 +1336,14 @@ function buildEnvironment(scene, track) {
     const r = track.getRight(p);
     const heading = Math.atan2(p.tx, p.tz);
 
-    // Guardrail posts every 2 points
     if (i % 2 === 0) {
       const rw = halfW + 0.6;
       postPositions.push([p.x - r.x * rw, p.y + 0.45, p.z - r.z * rw]);
       postPositions.push([p.x + r.x * rw, p.y + 0.45, p.z + r.z * rw]);
     }
 
-    // High-curvature hairpin decorations (curbs + double-sided neon chevron barriers visible both Downhill & Uphill!)
     const absCurv = Math.abs(p.curvature);
-    if (absCurv > 0.014) {
+    if (absCurv > 0.013) {
       const innerSign = p.curvature > 0 ? 1 : -1;
       const curbMesh = new THREE.Mesh(curbGeo, i % 2 === 0 ? curbRedMat : curbWhiteMat);
       const cw = halfW - 0.55;
@@ -1185,7 +1351,7 @@ function buildEnvironment(scene, track) {
       curbMesh.rotation.y = heading;
       scene.add(curbMesh);
 
-      if (i % 4 === 0 && absCurv > 0.02) {
+      if (i % 4 === 0 && absCurv > 0.018) {
         const outSign = -innerSign;
         const sw = halfW + 1.8;
         const sign = new THREE.Mesh(chevronGeo, chevronMat);
@@ -1195,7 +1361,6 @@ function buildEnvironment(scene, track) {
       }
     }
 
-    // Sodium mountain street lamps with glowing flare halos + wet asphalt light pools
     if (i % 12 === 0) {
       const side = (i / 12) % 2 === 0 ? 1 : -1;
       const lw = halfW + 1.4;
@@ -1221,26 +1386,25 @@ function buildEnvironment(scene, track) {
       const halo = new THREE.Sprite(lampHaloMat);
       halo.position.set(bx, p.y + 7.35, bz);
       halo.scale.set(5.4, 5.4, 1);
-      scene.add(halo);
+      nightLampsGroup.add(halo);
 
       const roadPool = new THREE.Mesh(roadLampPoolGeo, roadLampPoolMat);
       roadPool.position.set(p.x + r.x * (halfW - 3.6) * side, p.y + 0.065, p.z + r.z * (halfW - 3.6) * side);
-      scene.add(roadPool);
+      nightLampsGroup.add(roadPool);
     }
 
-    // Pine trees flanking the touge mountainside
+    // Alpine pine trees flanking the mountain slopes
     if (i % 3 === 0) {
       for (const side of [-1, 1]) {
-        const offset = halfW + 7.0 + ((i * 17 + (side > 0 ? 9 : 3)) % 14);
+        const offset = halfW + 7.5 + ((i * 17 + (side > 0 ? 9 : 3)) % 14);
         const tx = p.x + r.x * offset * side;
         const tz = p.z + r.z * offset * side;
-        const ty = p.y - 2.2 - ((offset - halfW) * 0.45);
+        const ty = p.y - 2.4 - ((offset - halfW) * 0.45);
         treesToPlace.push([tx, ty, tz, 0.85 + ((i * 7) % 5) * 0.14]);
       }
     }
   }
 
-  // Instanced guardrail posts for high FPS
   const postInst = new THREE.InstancedMesh(postGeo, postMat, postPositions.length);
   const dummy = new THREE.Object3D();
   postPositions.forEach((pos, idx) => {
@@ -1251,7 +1415,6 @@ function buildEnvironment(scene, track) {
   });
   scene.add(postInst);
 
-  // Instanced pine trees for smooth 60 FPS
   const trunkInst = new THREE.InstancedMesh(treeTrunkGeo, treeTrunkMat, treesToPlace.length);
   const coneInst = new THREE.InstancedMesh(treeConeGeo, treeConeMat, treesToPlace.length);
   treesToPlace.forEach(([x, y, z, s], idx) => {
@@ -1268,14 +1431,14 @@ function buildEnvironment(scene, track) {
   scene.add(trunkInst);
   scene.add(coneInst);
 
-  // ---- Helper to place Summit & Valley Neon Start/Finish Gantries ----
+  // ---- Start/Finish Gantry (Valley) & Mountain Summit Crest Arch (+118m) ----
   const pillarGeo = new THREE.BoxGeometry(0.9, 9.5, 0.9);
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x303a4f, metalness: 0.65, roughness: 0.3 });
 
-  const addGantry = (pt, label, neonHex, flipY = false) => {
+  const createGantry = (pt, label, neonHex) => {
     const gantry = new THREE.Group();
     gantry.position.set(pt.x, pt.y, pt.z);
-    gantry.rotation.y = Math.atan2(pt.tx, pt.tz) + (flipY ? Math.PI : 0);
+    gantry.rotation.y = Math.atan2(pt.tx, pt.tz);
 
     const neonMat = new THREE.MeshBasicMaterial({ color: neonHex });
     const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
@@ -1289,10 +1452,8 @@ function buildEnvironment(scene, track) {
     rightNeon.position.set(halfW + 0.3, 4.5, 0.42);
     gantry.add(leftPillar, rightPillar, leftNeon, rightNeon);
 
-    const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(track.roadWidth + 2.5, 2.5, 0.6),
-      new THREE.MeshBasicMaterial({ map: createBannerTexture(label) })
-    );
+    const bannerMat = new THREE.MeshBasicMaterial({ map: createBannerTexture(label) });
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(track.roadWidth + 2.5, 2.5, 0.6), bannerMat);
     banner.position.set(0, 8.6, 0);
     gantry.add(banner);
 
@@ -1305,17 +1466,156 @@ function buildEnvironment(scene, track) {
     gantry.add(strip);
 
     scene.add(gantry);
+    return { bannerMat, neonMat };
   };
 
-  // Summit Gantry (Downhill Start / Uphill Finish)
-  addGantry(pts[0], 'MT. AKINA  •  SUMMIT 156M', 0x38e8ff, false);
-  // Valley Finish Gantry (Downhill Finish / Uphill Start)
-  if (!isLoop) {
-    addGantry(pts[n - 1], 'MT. AKINA  •  VALLEY GATE', 0xffae00, true);
+  const startGantry = createGantry(pts[0], 'MT. AKINA  •  UPHILL & DOWNHILL', 0x38e8ff);
+  // Summit Crest Gantry at highest elevation point (+118m!)
+  let summitIdx = 0;
+  for (let i = 1; i < n; i++) {
+    if (pts[i].y > pts[summitIdx].y) summitIdx = i;
   }
+  const summitGantry = createGantry(pts[summitIdx], 'SUMMIT CREST  •  118M ELEVATION', 0xffae00);
+
+  let baseFogDensity = 0.00125;
+  let baseFogColor = new THREE.Color(0x080f22);
+
+  return {
+    applyTheme(theme) {
+      const t = theme === 'day' || theme === 'sunset' ? theme : 'night';
+      skyMat.map = skyTextures[t];
+      skyMat.needsUpdate = true;
+      scene.environment = envMaps[t];
+
+      if (t === 'day') {
+        baseFogColor.setHex(0xb8d9f4);
+        baseFogDensity = 0.00052;
+        scene.background.setHex(0x88c4f4);
+        hemi.color.setHex(0xd8eeff);
+        hemi.groundColor.setHex(0x3f5e42);
+        hemi.intensity = 1.48;
+        keyLight.color.setHex(0xfff6e0);
+        keyLight.intensity = 1.95;
+        keyLight.position.set(cx + 420, 560, cz + 280);
+        rimLight.color.setHex(0x9bd2ff);
+        rimLight.intensity = 0.62;
+        groundMat.color.setHex(0x355c3c);
+        bankMat.color.setHex(0x3a6441);
+        mountainMat.color.setHex(0x3a6342);
+        mountainRockMat.color.setHex(0x556270);
+        snowCapMat.color.setHex(0xf4f8ff);
+        treeConeMat.color.setHex(0x235e34);
+        lakeMat.color.setHex(0x1f7ab8);
+        roadMat.roughness = 0.90;
+        roadMat.metalness = 0.02;
+        roadMat.envMapIntensity = 0.16;
+        roadMat.needsUpdate = true;
+        lampMat.color.setHex(0x9aa4b2);
+        moonGroup.visible = false;
+        stars.visible = false;
+        cityLights.visible = false;
+        nightLampsGroup.visible = false;
+        sunGroup.visible = true;
+        sunMat.color.setHex(0xfff8dc);
+        sunMesh.position.set(cx + 820, 660, cz + 680);
+        sunHalo.position.copy(sunMesh.position);
+        renderer.toneMappingExposure = 1.06;
+      } else if (t === 'sunset') {
+        baseFogColor.setHex(0x522c3c);
+        baseFogDensity = 0.00084;
+        scene.background.setHex(0x381d34);
+        hemi.color.setHex(0xffb886);
+        hemi.groundColor.setHex(0x2a1d28);
+        hemi.intensity = 1.25;
+        keyLight.color.setHex(0xff9c4a);
+        keyLight.intensity = 1.65;
+        keyLight.position.set(cx + 520, 220, cz + 480);
+        rimLight.color.setHex(0x8876d8);
+        rimLight.intensity = 0.72;
+        groundMat.color.setHex(0x242226);
+        bankMat.color.setHex(0x292a2c);
+        mountainMat.color.setHex(0x312a38);
+        mountainRockMat.color.setHex(0x423544);
+        snowCapMat.color.setHex(0xffd2b0);
+        treeConeMat.color.setHex(0x1d3625);
+        lakeMat.color.setHex(0x5a3b4c);
+        roadMat.roughness = 0.78;
+        roadMat.metalness = 0.06;
+        roadMat.envMapIntensity = 0.28;
+        roadMat.needsUpdate = true;
+        lampMat.color.setHex(0xffdc96);
+        moonGroup.visible = false;
+        stars.visible = false;
+        cityLights.visible = true;
+        nightLampsGroup.visible = true;
+        sunGroup.visible = true;
+        sunMat.color.setHex(0xffb454);
+        sunMesh.position.set(cx + 880, 230, cz + 720);
+        sunHalo.position.copy(sunMesh.position);
+        renderer.toneMappingExposure = 1.12;
+      } else {
+        baseFogColor.setHex(0x080f22);
+        baseFogDensity = 0.00122;
+        scene.background.setHex(0x060b18);
+        hemi.color.setHex(0x7aa4f0);
+        hemi.groundColor.setHex(0x162028);
+        hemi.intensity = 1.15;
+        keyLight.color.setHex(0xd8e8ff);
+        keyLight.intensity = 1.22;
+        keyLight.position.set(cx + 260, 420, cz - 320);
+        rimLight.color.setHex(0xffcb88);
+        rimLight.intensity = 0.68;
+        groundMat.color.setHex(0x091318);
+        bankMat.color.setHex(0x112020);
+        mountainMat.color.setHex(0x122422);
+        mountainRockMat.color.setHex(0x1b2530);
+        snowCapMat.color.setHex(0x88a4be);
+        treeConeMat.color.setHex(0x103024);
+        lakeMat.color.setHex(0x0a1c32);
+        roadMat.roughness = 0.64;
+        roadMat.metalness = 0.12;
+        roadMat.envMapIntensity = 0.36;
+        roadMat.needsUpdate = true;
+        lampMat.color.setHex(0xffe09c);
+        moonGroup.visible = true;
+        stars.visible = true;
+        cityLights.visible = true;
+        nightLampsGroup.visible = true;
+        sunGroup.visible = false;
+        renderer.toneMappingExposure = 1.18;
+      }
+
+      fog.color.copy(baseFogColor);
+      fog.density = baseFogDensity;
+    },
+
+    updateBanners(mode) {
+      const isMfg = mode === 'mfg';
+      startGantry.bannerMat.map = createBannerTexture(
+        isMfg ? 'MFG  •  ODAWARA PIKES PEAK' : 'MT. AKINA  •  UPHILL & DOWNHILL'
+      );
+      startGantry.bannerMat.needsUpdate = true;
+      startGantry.neonMat.color.setHex(isMfg ? 0xff2e44 : 0x38e8ff);
+
+      summitGantry.bannerMat.map = createBannerTexture(
+        isMfg ? '⚠  MFG DEATH AREA  •  118M' : 'SUMMIT CREST  •  118M ELEVATION'
+      );
+      summitGantry.bannerMat.needsUpdate = true;
+      summitGantry.neonMat.color.setHex(isMfg ? 0xff2e44 : 0xffae00);
+    },
+
+    // Smoothly blend volcanic fog when driving through MF Ghost's Odawara Death Area (Sector 2)!
+    updateDeathAreaFog(intensity, dt) {
+      const targetDensity = baseFogDensity + intensity * 0.0072;
+      fog.density += (targetDensity - fog.density) * (1 - Math.exp(-3.5 * dt));
+      const mistCol = skyTheme === 'day' ? 0xdbe6ef : skyTheme === 'sunset' ? 0x8e6b74 : 0x3a485a;
+      const targetCol = baseFogColor.clone().lerp(new THREE.Color(mistCol), intensity * 0.72);
+      fog.color.lerp(targetCol, 1 - Math.exp(-3.5 * dt));
+    },
+  };
 }
 
-// ---- NFS Visual FX Pool (Drift Smoke, Skid Marks, Metallic Collision Sparks & Taillight Streaks) ----
+// ---- Visual FX Pool (Drift Smoke, Skid Marks & Metallic Collision Sparks) ----
 class DriftEffects {
   constructor(scene) {
     this.smokePool = [];
@@ -1369,24 +1669,6 @@ class DriftEffects {
       scene.add(mesh);
       this.sparkPool.push({ mesh, mat, life: 0, maxLife: 0.36, vx: 0, vy: 0, vz: 0 });
     }
-
-    // NFS crimson taillight motion-streak pool
-    this.streakPool = [];
-    this.streakIdx = 0;
-    const streakGeo = new THREE.BoxGeometry(0.11, 0.08, 1.5);
-    for (let i = 0; i < 96; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xff1e3a,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(streakGeo, mat);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.streakPool.push({ mesh, mat, life: 0, maxLife: 0.24 });
-    }
   }
 
   emitSmoke(x, y, z, vx, vz) {
@@ -1427,17 +1709,6 @@ class DriftEffects {
     }
   }
 
-  emitTailStreak(x, y, z, heading, intensity = 0.6) {
-    const p = this.streakPool[this.streakIdx];
-    this.streakIdx = (this.streakIdx + 1) % this.streakPool.length;
-    p.mesh.position.set(x, y + 0.72, z);
-    p.mesh.rotation.y = heading;
-    p.mesh.scale.set(1, 1, 0.7 + intensity * 1.1);
-    p.life = p.maxLife;
-    p.mat.opacity = clamp(0.28 + intensity * 0.42, 0.2, 0.75);
-    p.mesh.visible = true;
-  }
-
   update(dt) {
     for (const p of this.smokePool) {
       if (p.life <= 0) continue;
@@ -1467,26 +1738,11 @@ class DriftEffects {
       p.mesh.position.z += p.vz * dt;
       p.mat.opacity = p.life / p.maxLife;
     }
-
-    for (const p of this.streakPool) {
-      if (p.life <= 0) continue;
-      p.life -= dt;
-      if (p.life <= 0) {
-        p.mesh.visible = false;
-        continue;
-      }
-      const ratio = p.life / p.maxLife;
-      p.mat.opacity = ratio * 0.52;
-    }
   }
 
   clearSkids() {
     for (const m of this.skidPool) m.visible = false;
     for (const p of this.sparkPool) {
-      p.life = 0;
-      p.mesh.visible = false;
-    }
-    for (const p of this.streakPool) {
       p.life = 0;
       p.mesh.visible = false;
     }
@@ -1518,6 +1774,10 @@ class Racer {
       fd3s: { halfL: 2.24, halfW: 1.02 },
       fc3s: { halfL: 2.24, halfW: 1.00 },
       r32: { halfL: 2.29, halfW: 1.02 },
+      gt86: { halfL: 2.22, halfW: 1.00 },
+      r35: { halfL: 2.31, halfW: 1.05 },
+      a110: { halfL: 2.18, halfW: 1.00 },
+      cayman: { halfL: 2.24, halfW: 1.02 },
     }[id] || { halfL: 2.22, halfW: 1.00 };
     this.halfL = footprint.halfL;
     this.halfW = footprint.halfW;
@@ -1531,8 +1791,9 @@ class Racer {
 
   rebuildSpeedProfile() {
     if (!this.isPlayer) {
+      const mfgBoost = gameMode === 'mfg' ? 1.05 : 1.0;
       this.speedProfile = this.track.buildSpeedProfile(
-        58 * this.skill,
+        58 * this.skill * mfgBoost,
         52 * this.skill,
         38,
         1.78 * this.skill
@@ -1573,7 +1834,6 @@ class Racer {
     this.nos = 50;
     this.nosActive = false;
     this.smokeTimer = 0;
-    this.tailStreakTimer = 0;
     this.stuckTimer = 0;
 
     // Stage / Lap progress tracking
@@ -1775,9 +2035,12 @@ class Racer {
     if (this.driftBoostTimer > 0) this.driftBoostTimer = Math.max(0, this.driftBoostTimer - dt);
 
     // Gravity alters terminal speed: downhill surges faster (+14%), uphill requires Nitrous & clean corner exits!
+    // MF Ghost Grip-to-Weight Rule: #86 GT86 is nimble in corners while European/GT-R supercars pull harder on straights!
+    const isMfg = gameMode === 'mfg';
+    const mfgStraightMult = isMfg && !this.isPlayer ? 1.05 : 1.0;
     const slopeTopSpeedMult = clamp(1 - sinSlope * 1.35, 0.89, 1.14);
-    const maxForward = (this.isPlayer ? 60 : 58 * this.skill) * boostMult * slopeTopSpeedMult;
-    const accel = (this.isPlayer ? 39 : 38 * this.skill) * boostMult;
+    const maxForward = (this.isPlayer ? 60 : 58 * this.skill * mfgStraightMult) * boostMult * slopeTopSpeedMult;
+    const accel = (this.isPlayer ? 39 : 38 * this.skill * mfgStraightMult) * boostMult;
     const brakeDecel = 56;
 
     if (ctrl.throttle > 0 || this.nosActive) {
@@ -1815,7 +2078,8 @@ class Racer {
       (ctrl.drift && absForward > 13) ||
       (this.isPlayer && ctrl.brake > 0.3 && Math.abs(ctrl.steer) > 0.6 && absForward > 24);
 
-    const baseTurnRate = wantsDrift ? 2.55 : this.isPlayer ? 1.95 : 2.1;
+    const mfgAgility = isMfg && this.isPlayer ? 1.08 : 1.0;
+    const baseTurnRate = (wantsDrift ? 2.55 : this.isPlayer ? 1.95 : 2.1) * mfgAgility;
     const targetAngVel = ctrl.steer * baseTurnRate * speedSteerScale * dirSign;
 
     const yawSmooth = wantsDrift ? 6.5 : 10.5;
@@ -1839,7 +2103,8 @@ class Racer {
 
     // Weight transfer from slope: downhill unloads rear tires slightly (sweeping Initial D drifts!),
     // uphill plants weight onto rear drive tires (extra launch traction out of hairpins!)
-    const weightGripMult = clamp(1 + sinSlope * 1.15, 0.88, 1.14);
+    // In MF Ghost mode, lightweight #86 GT86 gets extra Grip-to-Weight lateral cornering bite.
+    const weightGripMult = clamp(1 + sinSlope * 1.15, 0.88, 1.14) * (isMfg && this.isPlayer ? 1.12 : 1.0);
     const baseLateralGrip = this.isPlayer
       ? wantsDrift
         ? 1.85
@@ -1976,20 +2241,6 @@ class Racer {
         this.driftBoostTimer = this.isPlayer ? 0.78 : 0.45;
       }
       this.driftCombo = 0;
-    }
-
-    // Crimson NFS taillight motion streaks during high speed, braking, drifting, or Nitrous!
-    if (effects && effects.emitTailStreak && (this.speed > 34 || this.isDrifting || this.nosActive || ctrl.brake > 0.2)) {
-      this.tailStreakTimer -= dt;
-      if (this.tailStreakTimer <= 0) {
-        this.tailStreakTimer = this.nosActive ? 0.022 : 0.038;
-        const tailZOff = this.halfL || 2.15;
-        const tailX = this.x - nfx * tailZOff;
-        const tailZ = this.z - nfz * tailZOff;
-        const intensity = clamp((this.speed / 60) * (this.nosActive || ctrl.brake > 0.2 ? 1.25 : 0.75), 0.25, 1.15);
-        effects.emitTailStreak(tailX - nrx * 0.62, this.y, tailZ - nrz * 0.62, this.heading, intensity);
-        effects.emitTailStreak(tailX + nrx * 0.62, this.y, tailZ + nrz * 0.62, this.heading, intensity);
-      }
     }
 
     // 5. Stage / Lap Progress Accounting
@@ -2237,6 +2488,8 @@ function setupInput() {
 
     if (e.code === 'KeyC' && raceState === 'racing') {
       cameraMode = (cameraMode + 1) % 3;
+    } else if (e.code === 'KeyT') {
+      cycleSkyTheme();
     } else if (e.code === 'KeyR' && raceState === 'racing') {
       resetPlayerToTrack();
     } else if (e.code === 'KeyM') {
@@ -2324,13 +2577,19 @@ function setupInput() {
     { once: true, passive: true }
   );
 
-  // Mobile utility buttons (CAM / RST / SFX)
+  // Mobile utility buttons (CAM / SKY / RST / SFX)
   const btnCam = document.getElementById('btn-cam');
+  const btnThemeQuick = document.getElementById('btn-theme-quick');
   const btnReset = document.getElementById('btn-reset');
   const btnAudio = document.getElementById('btn-audio');
   if (btnCam) {
     btnCam.addEventListener('click', () => {
       if (raceState === 'racing') cameraMode = (cameraMode + 1) % 3;
+    });
+  }
+  if (btnThemeQuick) {
+    btnThemeQuick.addEventListener('click', () => {
+      cycleSkyTheme();
     });
   }
   if (btnReset) {
@@ -2346,39 +2605,162 @@ function setupInput() {
     });
   }
 
-  if (BTN_DOWNHILL) {
-    BTN_DOWNHILL.addEventListener('click', () => setRouteMode('downhill'));
+  if (BTN_MODE_INITIALD) {
+    BTN_MODE_INITIALD.addEventListener('click', () => setGameMode('initiald', true));
   }
-  if (BTN_UPHILL) {
-    BTN_UPHILL.addEventListener('click', () => setRouteMode('uphill'));
+  if (BTN_MODE_MFG) {
+    BTN_MODE_MFG.addEventListener('click', () => setGameMode('mfg', true));
+  }
+  if (BTN_THEME_DAY) {
+    BTN_THEME_DAY.addEventListener('click', () => setSkyTheme('day'));
+  }
+  if (BTN_THEME_SUNSET) {
+    BTN_THEME_SUNSET.addEventListener('click', () => setSkyTheme('sunset'));
+  }
+  if (BTN_THEME_NIGHT) {
+    BTN_THEME_NIGHT.addEventListener('click', () => setSkyTheme('night'));
   }
 
   START_BTN.addEventListener('click', startRace);
 }
 
-function setRouteMode(mode) {
-  routeMode = mode === 'uphill' ? 'uphill' : 'downhill';
-  if (BTN_DOWNHILL) BTN_DOWNHILL.classList.toggle('active', routeMode === 'downhill');
-  if (BTN_UPHILL) BTN_UPHILL.classList.toggle('active', routeMode === 'uphill');
-  if (MINIMAP_LABEL) {
-    MINIMAP_LABEL.textContent = routeMode === 'downhill' ? 'MT. AKINA • DOWNHILL' : 'MT. AKINA • UPHILL';
+function getActiveRivalConfigs(mode = gameMode) {
+  if (!track) return [];
+  if (mode === 'mfg' && track.mfgRivals && track.mfgRivals.length > 0) {
+    return track.mfgRivals;
   }
-  if (START_BTN) {
-    START_BTN.textContent = routeMode === 'downhill' ? 'IGNITE DOWNHILL BATTLE' : 'IGNITE UPHILL BATTLE';
+  return track.rivals;
+}
+
+function spawnRacersForMode(mode = gameMode) {
+  if (!scene || !track) return;
+
+  // Cleanly detach previous car models from the scene
+  for (const car of racers) {
+    if (car && car.visual && car.visual.root) {
+      scene.remove(car.visual.root);
+    }
+  }
+  racers = [];
+
+  const isMfg = mode === 'mfg';
+  const playerCfg = isMfg
+    ? {
+        id: 'gt86',
+        name: 'Kanata (#86 GT86)',
+        color: '#d91c2b',
+        accent: '#151820',
+        isPlayer: true,
+        startIndex: 2,
+        laneOffset: 3.8,
+      }
+    : {
+        id: 'ae86',
+        name: 'You (AE86 Trueno)',
+        color: '#f5f7fb',
+        accent: '#151820',
+        isPlayer: true,
+        startIndex: 2,
+        laneOffset: 3.8,
+      };
+
+  player = new Racer(playerCfg, scene, track);
+  racers.push(player);
+
+  const rivalList = getActiveRivalConfigs(mode);
+  for (const rCfg of rivalList) {
+    racers.push(
+      new Racer(
+        {
+          ...rCfg,
+          isPlayer: false,
+        },
+        scene,
+        track
+      )
+    );
   }
 
-  if (track) {
-    track.setDirection(routeMode);
-    for (const car of racers) {
-      car.rebuildSpeedProfile();
+  // Sync car headlights & underglow with current Day/Sunset/Night sky theme
+  for (const car of racers) {
+    if (car.visual && car.visual.setNightLights) {
+      car.visual.setNightLights(skyTheme);
     }
-    if (player && racers.length > 0 && raceState !== 'racing') {
-      player.reset(2, 3.8);
-      track.rivals.forEach((cfg, idx) => {
-        if (racers[idx + 1]) racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
-      });
-      drawMinimap();
+  }
+}
+
+function setSkyTheme(theme) {
+  skyTheme = theme === 'day' || theme === 'sunset' ? theme : 'night';
+  if (BTN_THEME_DAY) BTN_THEME_DAY.classList.toggle('active', skyTheme === 'day');
+  if (BTN_THEME_SUNSET) BTN_THEME_SUNSET.classList.toggle('active', skyTheme === 'sunset');
+  if (BTN_THEME_NIGHT) BTN_THEME_NIGHT.classList.toggle('active', skyTheme === 'night');
+
+  const btnThemeQuick = document.getElementById('btn-theme-quick');
+  if (btnThemeQuick) {
+    btnThemeQuick.textContent = skyTheme === 'day' ? 'DAY' : skyTheme === 'sunset' ? 'DUSK' : 'NGHT';
+  }
+
+  if (envCtrl && envCtrl.applyTheme) {
+    envCtrl.applyTheme(skyTheme);
+  }
+  for (const car of racers) {
+    if (car.visual && car.visual.setNightLights) {
+      car.visual.setNightLights(skyTheme);
     }
+  }
+}
+
+function cycleSkyTheme() {
+  const order = ['day', 'sunset', 'night'];
+  const next = order[(order.indexOf(skyTheme) + 1) % order.length];
+  setSkyTheme(next);
+}
+
+function setGameMode(mode, autoSky = true) {
+  gameMode = mode === 'mfg' ? 'mfg' : 'initiald';
+  const isMfg = gameMode === 'mfg';
+
+  if (BTN_MODE_INITIALD) BTN_MODE_INITIALD.classList.toggle('active', !isMfg);
+  if (BTN_MODE_MFG) BTN_MODE_MFG.classList.toggle('active', isMfg);
+
+  if (OVERLAY_BADGE) {
+    OVERLAY_BADGE.textContent = isMfg
+      ? 'MF GHOST • ODAWARA PIKES PEAK • GRIP-TO-WEIGHT'
+      : 'INITIAL D • MT. AKINA MOUNTAIN CIRCUIT';
+  }
+  if (OVERLAY_TITLE && raceState !== 'finished') {
+    OVERLAY_TITLE.textContent = isMfg ? 'MF GHOST TOUGE' : 'AKINA TOUGE DRIFT';
+  }
+  if (OVERLAY_SUBTITLE && raceState !== 'finished') {
+    OVERLAY_SUBTITLE.innerHTML = isMfg
+      ? 'Drive Kanata\'s agile <strong>#86 Toyota GT86</strong> uphill &amp; downhill through the volcanic fog <strong>Death Area</strong> against the Godly Fifteen (#9 GT-R R35, #4 Alpine A110, #12 718 Cayman)!'
+      : 'Climb 118m uphill, cross the mountain crest, and plunge down the hairpins in Takumi\'s <strong>AE86 Trueno</strong> on a unified mountain circuit!';
+  }
+  if (MINIMAP_LABEL) {
+    MINIMAP_LABEL.textContent = isMfg ? 'MFG • ODAWARA PIKES PEAK' : 'MT. AKINA • UPHILL & DOWNHILL';
+  }
+  if (START_BTN) {
+    START_BTN.textContent = isMfg ? 'START MFG ROUND 1' : 'IGNITE MOUNTAIN BATTLE';
+  }
+
+  // Update default driver name if the user hasn't customized it
+  if (DRIVER_INPUT) {
+    const cur = DRIVER_INPUT.value.trim();
+    if (!cur || cur === 'Takumi' || cur === 'Kanata') {
+      DRIVER_INPUT.value = isMfg ? 'Kanata' : 'Takumi';
+    }
+  }
+
+  if (envCtrl && envCtrl.updateBanners) {
+    envCtrl.updateBanners(gameMode);
+  }
+  if (autoSky) {
+    // Authentic canon default: MF Ghost races by day in Odawara, Initial D battles at midnight on Akina!
+    setSkyTheme(isMfg ? 'day' : 'night');
+  }
+  if (track && scene) {
+    spawnRacersForMode(gameMode);
+    drawMinimap();
   }
 }
 
@@ -2388,19 +2770,26 @@ function startRace() {
   raceTime = 0;
   raceState = 'racing';
 
-  // Ensure track direction & AI braking profiles match active Downhill / Uphill selection
-  track.setDirection(routeMode);
+  // Ensure cars match the active Initial D / MF Ghost series and reset onto the Valley starting grid
+  if (!player || (gameMode === 'mfg' && player.id !== 'gt86') || (gameMode === 'initiald' && player.id !== 'ae86')) {
+    spawnRacersForMode(gameMode);
+  }
   for (const car of racers) {
     car.rebuildSpeedProfile();
   }
 
-  // Reset all 4 cars onto the Mount Akina Summit (Downhill) or Valley (Uphill) starting grid
   player.reset(2, 3.8);
-  track.rivals.forEach((cfg, idx) => {
-    racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
+  const rivalList = getActiveRivalConfigs(gameMode);
+  rivalList.forEach((cfg, idx) => {
+    if (racers[idx + 1]) racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
   });
 
-  // Snap camera right behind AE86
+  if (envCtrl) {
+    envCtrl.applyTheme(skyTheme);
+    envCtrl.updateBanners(gameMode);
+  }
+
+  // Snap camera right behind the player car
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
   camPos.set(player.x - fx * 10, player.y + 4.2, player.z - fz * 10);
@@ -2694,7 +3083,23 @@ function drawMinimap() {
   ctx.lineTo(w - 6, h * 0.5);
   ctx.stroke();
 
-  // Draw winding Mt. Akina mountain pass outline with Summit->Valley elevation gradient
+  // Subtle sculpted mountain peak silhouette in the heart of the circuit
+  const peakX = mapX((minX + maxX) * 0.5);
+  const peakY = mapY((minZ + maxZ) * 0.5);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(peakX, peakY - 12);
+  ctx.lineTo(peakX + 14, peakY + 9);
+  ctx.lineTo(peakX - 14, peakY + 9);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(130, 175, 220, 0.14)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180, 220, 255, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  // Soft outer track glow around full closed mountain loop
   ctx.beginPath();
   track.points.forEach((p, idx) => {
     const px = mapX(p.x);
@@ -2703,41 +3108,54 @@ function drawMinimap() {
     else ctx.lineTo(px, py);
   });
   if (track.isLoop) ctx.closePath();
-
-  const pStart = track.points[0];
-  const pEnd = track.points[track.points.length - 1];
-  const grad = ctx.createLinearGradient(mapX(pStart.x), mapY(pStart.z), mapX(pEnd.x), mapY(pEnd.z));
-  if (routeMode === 'downhill') {
-    grad.addColorStop(0, '#38e8ff');
-    grad.addColorStop(1, '#ffae00');
-  } else {
-    grad.addColorStop(0, '#ffae00');
-    grad.addColorStop(1, '#38e8ff');
-  }
-
-  ctx.strokeStyle = 'rgba(56, 224, 255, 0.22)';
+  ctx.strokeStyle = 'rgba(56, 224, 255, 0.18)';
   ctx.lineWidth = 7;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  ctx.strokeStyle = grad;
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
-
-  // Start (cyan/green) & Finish (amber checkered) gate markers
-  ctx.fillStyle = '#38e8ff';
-  ctx.beginPath();
-  ctx.arc(mapX(pStart.x), mapY(pStart.z), 4.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (!track.isLoop) {
-    ctx.fillStyle = '#ffae00';
-    ctx.fillRect(mapX(pEnd.x) - 5, mapY(pEnd.z) - 3, 10, 6);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(mapX(pEnd.x) - 5, mapY(pEnd.z) - 3, 10, 6);
+  // Color-coded 3-sector mountain loop:
+  // Sector 1: Amber (Uphill Climb) | Sector 2: Crimson/Gold (Summit Crest / MFG Death Area) | Sector 3: Cyan (Downhill Hairpins)
+  const sectorColors = {
+    1: '#ffae00',
+    2: gameMode === 'mfg' ? '#ff2e44' : '#ffe680',
+    3: '#38e8ff',
+  };
+  const n = track.points.length;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let sec = 1; sec <= 3; sec++) {
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= n; i++) {
+      const idx = i % n;
+      const inSec = track.getSector(idx) === sec;
+      const prevInSec = i > 0 && track.getSector((i - 1) % n) === sec;
+      if (inSec || prevInSec) {
+        const p = track.points[idx];
+        const px = mapX(p.x);
+        const py = mapY(p.z);
+        if (!started) {
+          ctx.moveTo(px, py);
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      if (!inSec && prevInSec) started = false;
+    }
+    ctx.strokeStyle = sectorColors[sec];
+    ctx.stroke();
   }
+
+  // Start/Finish Valley Gate marker
+  const pStart = track.points[0];
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(mapX(pStart.x) - 5, mapY(pStart.z) - 2.5, 10, 5);
+  ctx.strokeStyle = '#090e1a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(mapX(pStart.x) - 5, mapY(pStart.z) - 2.5, 10, 5);
 
   // Draw AI rivals first, then player directional arrow on top
   for (const car of racers) {
@@ -2765,7 +3183,7 @@ function drawMinimap() {
     ctx.lineTo(0, 2.5);
     ctx.lineTo(-5, 5);
     ctx.closePath();
-    ctx.fillStyle = '#38e8ff';
+    ctx.fillStyle = gameMode === 'mfg' ? '#ff2e44' : '#38e8ff';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.2;
@@ -2927,6 +3345,26 @@ function updateHUD() {
     HUD_GRADE.innerHTML = `${pSign}${gPct.toFixed(1)}<small>%</small>`;
   }
 
+  // Live Sector Indicator & MF Ghost Odawara Death Area Volcanic Fog Alert
+  if (SECTOR_ALERT && SECTOR_ALERT_TAG && SECTOR_ALERT_TEXT) {
+    const sec = track.getSector(player.trackIndex);
+    const isMfg = gameMode === 'mfg';
+    SECTOR_ALERT.classList.remove('hidden');
+    if (sec === 1) {
+      SECTOR_ALERT.classList.remove('death-area');
+      SECTOR_ALERT_TAG.textContent = 'SECTOR 1';
+      SECTOR_ALERT_TEXT.textContent = isMfg ? 'HAKONE UPHILL CLIMB' : 'MT. AKINA UPHILL CLIMB';
+    } else if (sec === 2) {
+      SECTOR_ALERT.classList.toggle('death-area', isMfg);
+      SECTOR_ALERT_TAG.textContent = isMfg ? '⚠ DEATH AREA' : 'SECTOR 2';
+      SECTOR_ALERT_TEXT.textContent = isMfg ? 'VOLCANIC FOG • LOW VISIBILITY' : 'SUMMIT CREST • 118M';
+    } else {
+      SECTOR_ALERT.classList.remove('death-area');
+      SECTOR_ALERT_TAG.textContent = 'SECTOR 3';
+      SECTOR_ALERT_TEXT.textContent = isMfg ? 'ODAWARA DOWNHILL PLUNGE' : 'AKINA DOWNHILL HAIRPINS';
+    }
+  }
+
   HUD_TIME.textContent = formatTime(raceTime);
   HUD_TOTAL_DRIFT.textContent = Math.floor(player.totalDriftScore).toLocaleString();
 
@@ -2958,8 +3396,9 @@ function updateHUD() {
     .map((c, i) => {
       const pct = c.finished ? 'FIN' : `${Math.min(99, Math.round((c.trackIndex / Math.max(1, track.n - 1)) * 100))}%`;
       const rightStat = track.isLoop ? `L${Math.min(c.lap, track.totalLaps)}` : pct;
+      const dotColor = c.isPlayer ? (gameMode === 'mfg' ? '#ff2e44' : '#38e8ff') : c.color;
       return `<div class="standing-row ${c.isPlayer ? 'is-player' : ''}">
-          <span><span class="standing-dot" style="background:${c.isPlayer ? '#38e8ff' : c.color}"></span>${i + 1}. ${escapeHtml(c.name)}</span>
+          <span><span class="standing-dot" style="background:${dotColor}"></span>${i + 1}. ${escapeHtml(c.name)}</span>
           <span class="mono">${rightStat}</span>
         </div>`;
     })
@@ -2971,19 +3410,20 @@ function updateHUD() {
   if (player.finished && raceState === 'racing') {
     raceState = 'finished';
     if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
+    const isMfg = gameMode === 'mfg';
     const finalScore = Math.floor(player.totalDriftScore);
-    const rawName = DRIVER_INPUT.value.trim() || 'Takumi';
-    const routeTag = routeMode === 'downhill' ? 'DH' : 'UH';
-    const driverName = rawName.includes('[') ? rawName : `${rawName} [${routeTag}]`;
-    const modeLabel = routeMode === 'downhill' ? 'Mt. Akina Downhill' : 'Mt. Akina Uphill';
+    const rawName = DRIVER_INPUT.value.trim() || (isMfg ? 'Kanata' : 'Takumi');
+    const seriesTag = isMfg ? 'MFG' : 'ID';
+    const driverName = rawName.includes('[') ? rawName : `${rawName} [${seriesTag}]`;
+    const modeLabel = isMfg ? 'Odawara Pikes Peak (MF Ghost)' : 'Mt. Akina Mountain Circuit';
 
-    OVERLAY_TITLE.textContent = routeMode === 'downhill' ? 'DOWNHILL COMPLETE!' : 'UPHILL COMPLETE!';
+    OVERLAY_TITLE.textContent = isMfg ? 'MFG ROUND 1 COMPLETE!' : 'MOUNTAIN CIRCUIT COMPLETE!';
     OVERLAY_SUBTITLE.textContent = `You conquered ${modeLabel} in ${ordinal(pos)} place!`;
     SUM_POS.textContent = ordinal(pos);
     SUM_TIME.textContent = formatTime(player.finishTime);
     SUM_DRIFT.textContent = finalScore.toLocaleString();
     FINISH_SUMMARY.classList.remove('hidden');
-    START_BTN.textContent = routeMode === 'downhill' ? 'RACE DOWNHILL AGAIN' : 'RACE UPHILL AGAIN';
+    START_BTN.textContent = isMfg ? 'RACE MFG ROUND 1 AGAIN' : 'RACE AKINA AGAIN';
     OVERLAY.classList.remove('hidden');
 
     submitScore(driverName, finalScore, player.finishTime, pos);
@@ -3012,6 +3452,12 @@ function animate(timestamp) {
     effects.update(dt);
     updateHUD();
 
+    // Smoothly roll in thick volcanic fog when driving through MF Ghost's Odawara Death Area (Sector 2)!
+    if (envCtrl && envCtrl.updateDeathAreaFog && player && track) {
+      const inDeathArea = gameMode === 'mfg' && track.getSector(player.trackIndex) === 2;
+      envCtrl.updateDeathAreaFog(inDeathArea ? 1.0 : 0.0, dt);
+    }
+
     const { gear, rpmNorm } = computeGearRpm(player.speed);
     const speedNorm = clamp(player.speed / 60, 0, 1.25);
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
@@ -3019,6 +3465,9 @@ function animate(timestamp) {
     audio.update(rpmNorm, gear, speedNorm, playerInput.throttle > 0 || player.nosActive, driftIntensity, boostActive, true);
     drawSpeedLines(speedNorm, player.nosActive);
   } else {
+    if (envCtrl && envCtrl.updateDeathAreaFog) {
+      envCtrl.updateDeathAreaFog(0.0, dt);
+    }
     audio.update(0, 1, 0, false, 0, false, false);
     drawSpeedLines(0, false);
   }
@@ -3038,7 +3487,7 @@ async function init() {
   };
   resizeSpeedCanvas();
 
-  // Fetch Mount Akina track spline & rival configs (live Rust/Python API with static GitHub Pages fallback)
+  // Fetch Mountain Circuit track spline & rival configs (live Rust/Python API with static GitHub Pages fallback)
   let trackData = null;
   const trackUrls = IS_STATIC_HOST ? ['./static/track.json'] : ['./api/track', './static/track.json'];
   for (const url of trackUrls) {
@@ -3057,7 +3506,7 @@ async function init() {
   }
   track = new TougeTrack(trackData);
 
-  // Setup Three.js Renderer (ACES Filmic tone mapping + midnight reflection environment map)
+  // Setup Three.js Renderer (ACES Filmic tone mapping + dynamic Day/Sunset/Night PMREM reflections)
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 2800);
 
@@ -3069,9 +3518,6 @@ async function init() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   CONTAINER.appendChild(renderer.domElement);
 
-  // Glossy clearcoat reflections on all 4 Initial D cars & wet rain-slicked asphalt!
-  scene.environment = createNightEnvMap(renderer);
-
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -3079,39 +3525,12 @@ async function init() {
     resizeSpeedCanvas();
   });
 
-  buildEnvironment(scene, track);
+  envCtrl = buildEnvironment(scene, track, renderer);
   effects = new DriftEffects(scene);
 
-  // Create 1 User-Controlled Car (AE86 Trueno) + 3 AI Rivals
-  player = new Racer(
-    {
-      id: 'ae86',
-      name: 'You (AE86 Trueno)',
-      color: '#f5f7fb',
-      accent: '#151820',
-      isPlayer: true,
-      startIndex: 2,
-      laneOffset: 3.8,
-    },
-    scene,
-    track
-  );
-  racers.push(player);
+  // Initialize default Initial D Mountain Circuit mode & Night sky theme
+  setGameMode('initiald', true);
 
-  for (const rCfg of track.rivals) {
-    racers.push(
-      new Racer(
-        {
-          ...rCfg,
-          isPlayer: false,
-        },
-        scene,
-        track
-      )
-    );
-  }
-
-  drawMinimap();
   lastTimestamp = performance.now();
   requestAnimationFrame(animate);
 }

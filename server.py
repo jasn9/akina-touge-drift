@@ -14,44 +14,43 @@ BASE_DIR = Path(__file__).resolve().parent
 LEADERBOARD_FILE = Path(os.environ.get("LEADERBOARD_PATH", str(BASE_DIR / "leaderboard.json")))
 LEADERBOARD_LOCK = threading.Lock()
 
-# Control points (x, z, elevation_y) forming an authentic Mount Akina (Haruna)
-# point-to-point mountain touge pass from the Summit (+156m) down steep chutes
-# and 5 consecutive hairpin switchbacks to the Valley Finish Gate (0m).
-# Supports both DOWNHILL (summit -> valley) and UPHILL (valley -> summit) battles.
+# Control points (x, z, elevation_y) forming a structured closed-loop Japanese
+# mountain circuit (Mt. Akina / Odawara Pikes Peak):
+#   - Sector 1 (Uphill Climb): Valley Start (0m) -> Eastern mountain ascent (+118m)
+#   - Sector 2 (Summit Crest / MFG Death Area): High-altitude mountain ridge (+118m -> +110m)
+#   - Sector 3 (Downhill Plunge): Western steep downhill chutes & consecutive hairpins (+110m -> 0m)
 CONTROL_POINTS = [
-    # Summit Launch Straight (y = 156 -> 149)
-    (0.0, 0.0, 156.0),
-    (0.0, 115.0, 149.0),
-    # High-speed opening sweepers (right -> left -> right)
-    (55.0, 225.0, 140.5),
-    (155.0, 290.0, 131.5),
-    (225.0, 385.0, 121.0),
-    # Steep downhill plunge chute (~10% grade!)
-    (210.0, 500.0, 109.0),
-    (185.0, 610.0, 97.5),
-    # Hairpin 1 (Right switchback)
-    (265.0, 690.0, 90.0),
-    (310.0, 775.0, 83.0),
-    (230.0, 835.0, 76.5),
-    # Hairpin 2 (Left switchback)
-    (115.0, 870.0, 69.5),
-    (70.0, 955.0, 63.0),
-    (150.0, 1020.0, 56.5),
-    # Hairpin 3 (Right switchback)
-    (265.0, 1055.0, 49.5),
-    (310.0, 1140.0, 43.0),
-    (230.0, 1205.0, 36.5),
-    # Hairpin 4 (Left switchback)
-    (110.0, 1240.0, 30.0),
-    (65.0, 1325.0, 24.0),
-    (145.0, 1390.0, 18.5),
-    # Hairpin 5 (Final right switchback exiting the 5-hairpin complex!)
-    (255.0, 1435.0, 13.0),
-    (280.0, 1530.0, 8.5),
-    # Fast valley S-bends & final high-speed gravity sprint to Valley Finish Gate
-    (205.0, 1630.0, 4.5),
-    (140.0, 1735.0, 1.8),
-    (125.0, 1865.0, 0.0),
+    # --- SECTOR 1: VALLEY STRAIGHT & UPHILL MOUNTAIN CLIMB (0m -> +118m) ---
+    (0.0, 0.0, 0.0),
+    (0.0, 145.0, 4.5),
+    (55.0, 275.0, 15.0),
+    (175.0, 355.0, 27.0),
+    (290.0, 435.0, 39.5),
+    (365.0, 545.0, 52.0),
+    (370.0, 680.0, 64.0),
+    (275.0, 780.0, 75.5),
+    (220.0, 890.0, 87.5),
+    (265.0, 1010.0, 99.5),
+    (215.0, 1125.0, 110.0),
+    (105.0, 1185.0, 116.5),
+    # --- SECTOR 2: HIGH-ALTITUDE SUMMIT RIDGE / MFG DEATH AREA (+118m -> +110m) ---
+    (-25.0, 1195.0, 118.0),
+    (-160.0, 1160.0, 116.0),
+    (-275.0, 1075.0, 110.5),
+    # --- SECTOR 3: STEEP DOWNHILL PLUNGE & CONSECUTIVE HAIRPINS (+110m -> 0m) ---
+    (-335.0, 950.0, 98.5),
+    (-320.0, 815.0, 85.5),
+    (-230.0, 730.0, 74.5),
+    (-210.0, 625.0, 64.5),
+    (-305.0, 550.0, 54.0),
+    (-355.0, 445.0, 43.5),
+    (-265.0, 365.0, 33.5),
+    (-235.0, 260.0, 23.5),
+    (-300.0, 150.0, 14.0),
+    (-275.0, 25.0, 6.0),
+    (-195.0, -75.0, 1.8),
+    (-95.0, -125.0, 0.2),
+    (-5.0, -95.0, 0.0),
 ]
 
 AI_RIVALS = [
@@ -87,6 +86,39 @@ AI_RIVALS = [
     },
 ]
 
+MFG_RIVALS = [
+    {
+        "id": "r35",
+        "name": "#9 Shun Aiba (GT-R NISMO)",
+        "color": "#f2f5fa",
+        "accent": "#e01b24",
+        "laneOffset": -3.8,
+        "skill": 0.98,
+        "driftStyle": 0.28,
+        "startIndex": 3,
+    },
+    {
+        "id": "a110",
+        "name": "#4 Sawatari (Alpine A110)",
+        "color": "#1a75ff",
+        "accent": "#0e1a36",
+        "laneOffset": 3.8,
+        "skill": 1.01,
+        "driftStyle": 0.78,
+        "startIndex": 5,
+    },
+    {
+        "id": "cayman",
+        "name": "#12 Beckenbauer (718 Cayman)",
+        "color": "#c8d2de",
+        "accent": "#181c24",
+        "laneOffset": -3.8,
+        "skill": 1.03,
+        "driftStyle": 0.58,
+        "startIndex": 7,
+    },
+]
+
 
 def catmull_rom(p0, p1, p2, p3, t):
     """Interpolate one coordinate using centripetal-like Catmull-Rom spline."""
@@ -100,24 +132,16 @@ def catmull_rom(p0, p1, p2, p3, t):
     )
 
 
-def build_touge_track(samples_per_segment=16):
-    """Generate dense open-path mountain spline points, tangents, curvature, and arc lengths."""
+def build_touge_track(samples_per_segment=14):
+    """Generate dense closed-loop mountain circuit spline points, tangents, curvature, and arc lengths."""
     n = len(CONTROL_POINTS)
     raw_points = []
-    for i in range(n - 1):
+    for i in range(n):
+        p0 = CONTROL_POINTS[(i - 1) % n]
         p1 = CONTROL_POINTS[i]
-        p2 = CONTROL_POINTS[i + 1]
-        if i == 0:
-            p0 = (2.0 * p1[0] - p2[0], 2.0 * p1[1] - p2[1], 2.0 * p1[2] - p2[2])
-        else:
-            p0 = CONTROL_POINTS[i - 1]
-        if i + 2 >= n:
-            p3 = (2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1], 2.0 * p2[2] - p1[2])
-        else:
-            p3 = CONTROL_POINTS[i + 2]
-
-        steps = samples_per_segment + (1 if i == n - 2 else 0)
-        for s in range(steps):
+        p2 = CONTROL_POINTS[(i + 1) % n]
+        p3 = CONTROL_POINTS[(i + 2) % n]
+        for s in range(samples_per_segment):
             t = s / samples_per_segment
             x = catmull_rom(p0[0], p1[0], p2[0], p3[0], t)
             z = catmull_rom(p0[1], p1[1], p2[1], p3[1], t)
@@ -129,9 +153,9 @@ def build_touge_track(samples_per_segment=16):
     cumulative_dist = 0.0
 
     for i in range(total):
-        prev_p = raw_points[max(0, i - 1)]
+        prev_p = raw_points[(i - 1) % total]
         curr_p = raw_points[i]
-        next_p = raw_points[min(total - 1, i + 1)]
+        next_p = raw_points[(i + 1) % total]
 
         if i > 0:
             dx_s = curr_p[0] - prev_p[0]
@@ -146,18 +170,15 @@ def build_touge_track(samples_per_segment=16):
         tz /= t_len
 
         # Signed curvature via heading change between incoming and outgoing segments
-        if 0 < i < total - 1:
-            v1x, v1z = curr_p[0] - prev_p[0], curr_p[2] - prev_p[2]
-            v2x, v2z = next_p[0] - curr_p[0], next_p[2] - curr_p[2]
-            l1 = math.hypot(v1x, v1z) or 1.0
-            l2 = math.hypot(v2x, v2z) or 1.0
-            cross = (v1x * v2z - v1z * v2x) / (l1 * l2)
-            dot = max(-1.0, min(1.0, (v1x * v2x + v1z * v2z) / (l1 * l2)))
-            angle = math.atan2(cross, dot)
-            avg_seg = 0.5 * (l1 + l2)
-            curvature = angle / max(avg_seg, 0.001)
-        else:
-            curvature = 0.0
+        v1x, v1z = curr_p[0] - prev_p[0], curr_p[2] - prev_p[2]
+        v2x, v2z = next_p[0] - curr_p[0], next_p[2] - curr_p[2]
+        l1 = math.hypot(v1x, v1z) or 1.0
+        l2 = math.hypot(v2x, v2z) or 1.0
+        cross = (v1x * v2z - v1z * v2x) / (l1 * l2)
+        dot = max(-1.0, min(1.0, (v1x * v2x + v1z * v2z) / (l1 * l2)))
+        angle = math.atan2(cross, dot)
+        avg_seg = 0.5 * (l1 + l2)
+        curvature = angle / max(avg_seg, 0.001)
 
         points.append(
             {
@@ -171,18 +192,23 @@ def build_touge_track(samples_per_segment=16):
             }
         )
 
-    total_length = round(cumulative_dist, 2)
-    elevation_drop = round(raw_points[0][1] - raw_points[-1][1], 2)
+    last_dx = raw_points[0][0] - raw_points[-1][0]
+    last_dz = raw_points[0][2] - raw_points[-1][2]
+    total_length = round(cumulative_dist + math.hypot(last_dx, last_dz), 2)
+    max_y = max(p[1] for p in raw_points)
+    min_y = min(p[1] for p in raw_points)
+    elevation_drop = round(max_y - min_y, 2)
 
     return {
-        "name": "Mount Akina Touge Pass",
+        "name": "Mount Akina / Odawara Touge Loop",
         "roadWidth": 22.0,
-        "totalLaps": 1,
-        "isLoop": False,
+        "totalLaps": 2,
+        "isLoop": True,
         "elevationDrop": elevation_drop,
         "totalLength": total_length,
         "points": points,
         "rivals": AI_RIVALS,
+        "mfgRivals": MFG_RIVALS,
     }
 
 

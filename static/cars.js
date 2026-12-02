@@ -569,26 +569,36 @@ function addAeroMirrors(parent, { mat, x, y, z }) {
   }
 }
 
-function addTaillightBloom(parent, positions) {
-  const bloomMats = [];
-  const tex = createRadialGlowTexture();
-  for (const [bx, by, bz, scaleX = 0.65, scaleY = 0.38] of positions) {
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      color: 0xff1e38,
-      transparent: true,
-      opacity: 0.36,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(scaleX, scaleY), mat);
-    plane.position.set(bx, by, bz);
-    plane.rotation.y = Math.PI;
-    parent.add(plane);
-    bloomMats.push(mat);
-  }
-  return bloomMats;
+// Crisp glare-free taillight helper (removed hazy red rear bloom planes per user feedback)
+function addTaillightBloom() {
+  return [];
+}
+
+// Crisp MF Ghost official race number decal (e.g. #86, #9, #4, #12)
+function createMfgNumberTexture(numberText, { textColor = '#ffffff', strokeColor = 'rgba(10,14,22,0.75)' } = {}) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 160);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'italic 900 116px sans-serif';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = strokeColor;
+  ctx.strokeText(String(numberText), 128, 76);
+  ctx.fillStyle = textColor;
+  ctx.fillText(String(numberText), 128, 76);
+
+  // Small MFG series stripe underneath
+  ctx.fillStyle = '#e51d2e';
+  ctx.fillRect(68, 134, 120, 8);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 function addExhausts(parent, positions) {
@@ -815,7 +825,7 @@ function addGroundLighting(root, modelId, isPlayer) {
     new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.82,
       depthWrite: false,
     })
   );
@@ -828,50 +838,52 @@ function addGroundLighting(root, modelId, isPlayer) {
     fd3s: 0xffb300,
     fc3s: 0x86c8ff,
     r32: 0xff223c,
+    gt86: 0xff2842,
+    r35: 0xe62030,
+    a110: 0x2a94ff,
+    cayman: 0xb8d4ff,
   };
-  const underglowMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.3, 5.5),
-    new THREE.MeshBasicMaterial({
-      map: createRadialGlowTexture(),
-      color: underglowColors[modelId] || 0x32e0ff,
-      transparent: true,
-      opacity: isPlayer ? 0.36 : 0.25,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const underglowMat = new THREE.MeshBasicMaterial({
+    map: createRadialGlowTexture(),
+    color: underglowColors[modelId] || 0x32e0ff,
+    transparent: true,
+    opacity: isPlayer ? 0.30 : 0.20,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const underglowMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 5.2), underglowMat);
   underglowMesh.rotation.x = -Math.PI / 2;
   underglowMesh.position.set(0, 0.022, 0);
   root.add(underglowMesh);
 
-  const poolMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(7.6, 17.5),
-    new THREE.MeshBasicMaterial({
-      map: createHeadlightPoolTexture(),
-      transparent: true,
-      opacity: isPlayer ? 0.62 : 0.38,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: createHeadlightPoolTexture(),
+    transparent: true,
+    opacity: isPlayer ? 0.58 : 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 17.5), poolMat);
   poolMesh.rotation.x = -Math.PI / 2;
   poolMesh.position.set(0, 0.036, 10.1);
   root.add(poolMesh);
 
-  const brakeGlowMat = new THREE.MeshBasicMaterial({
-    map: createRadialGlowTexture(),
-    color: 0xff1e34,
-    transparent: true,
-    opacity: 0.26,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const brakeGlowMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 4.4), brakeGlowMat);
-  brakeGlowMesh.rotation.x = -Math.PI / 2;
-  brakeGlowMesh.position.set(0, 0.03, -3.45);
-  root.add(brakeGlowMesh);
-
-  return { brakeGlowMat };
+  return {
+    setNightLights(mode) {
+      // Disable headlight beams & neon underglow in bright daytime; soft at sunset; full at night
+      const isDay = mode === 'day';
+      const isSunset = mode === 'sunset';
+      poolMesh.visible = !isDay;
+      underglowMesh.visible = !isDay;
+      if (isSunset) {
+        poolMat.opacity = isPlayer ? 0.28 : 0.16;
+        underglowMat.opacity = isPlayer ? 0.14 : 0.08;
+      } else if (!isDay) {
+        poolMat.opacity = isPlayer ? 0.58 : 0.36;
+        underglowMat.opacity = isPlayer ? 0.28 : 0.18;
+      }
+    },
+  };
 }
 
 // ============================================================================
@@ -1572,14 +1584,579 @@ function buildR32(tiltGroup, root) {
 }
 
 // ============================================================================
+// 5. GT86 — Kanata Katagiri's #86 Toyota GT86 (MF Ghost Protagonist!)
+// ============================================================================
+function buildGT86(tiltGroup, root) {
+  const redPaint = createPaintMaterial({ color: 0xd91826, roughness: 0.16, metalness: 0.30, clearcoat: 1.0, clearcoatRoughness: 0.06 });
+  const carbonMat = createPaintMaterial({ color: 0x161a24, roughness: 0.34, metalness: 0.32, clearcoat: 0.72, clearcoatRoughness: 0.14 });
+  const glassMat = createGlassMaterial(false);
+  const rearGlassMat = createGlassMaterial(true);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa81220 });
+
+  // Modern sculpted low-slung ZN6 Toyota GT86 body with wide flared fenders & aggressive front nose
+  const bodyStations = [
+    { z: -2.14, ring: makeBodyRing({ wBot: 0.83, yBot: 0.27, wMid: 0.91, yMid: 0.57, wTop: 0.85, yTop: 0.84, crown: 0.03 }) },
+    { z: -1.84, ring: makeBodyRing({ wBot: 0.92, yBot: 0.24, wMid: 1.00, yMid: 0.58, wTop: 0.92, yTop: 0.87, crown: 0.035 }) },
+    { z: -1.26, ring: makeBodyRing({ wBot: 0.94, yBot: 0.23, wMid: 1.02, yMid: 0.59, wTop: 0.93, yTop: 0.87, crown: 0.035 }) },
+    { z: -0.05, ring: makeBodyRing({ wBot: 0.89, yBot: 0.22, wMid: 0.95, yMid: 0.56, wTop: 0.88, yTop: 0.83, crown: 0.03 }) },
+    { z: 0.78,  ring: makeBodyRing({ wBot: 0.91, yBot: 0.22, wMid: 0.97, yMid: 0.55, wTop: 0.89, yTop: 0.80, crown: 0.035 }) },
+    { z: 1.32,  ring: makeBodyRing({ wBot: 0.93, yBot: 0.23, wMid: 1.00, yMid: 0.54, wTop: 0.90, yTop: 0.77, crown: 0.04 }) },
+    { z: 1.94,  ring: makeBodyRing({ wBot: 0.88, yBot: 0.24, wMid: 0.93, yMid: 0.48, wTop: 0.84, yTop: 0.68, crown: 0.03 }) },
+    { z: 2.18,  ring: makeBodyRing({ wBot: 0.78, yBot: 0.27, wMid: 0.84, yMid: 0.42, wTop: 0.76, yTop: 0.58, crown: 0.02 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(bodyStations, redPaint));
+
+  // Gloss carbon front chin splitter & side aero skirts
+  const chin = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.06, 0.34), carbonMat);
+  chin.position.set(0, 0.22, 2.02);
+  tiltGroup.add(chin);
+  for (const side of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.075, 1.90), carbonMat);
+    skirt.position.set(side * 0.93, 0.23, 0.0);
+    tiltGroup.add(skirt);
+  }
+
+  // Sleek low-roof GT86 coupe greenhouse
+  const cabinStations = [
+    { z: -1.78, ring: makeBodyRing({ wBot: 0.81, yBot: 0.86, wMid: 0.77, yMid: 0.88, wTop: 0.71, yTop: 0.89, crown: 0.025 }) },
+    { z: -0.76, ring: makeBodyRing({ wBot: 0.82, yBot: 0.84, wMid: 0.72, yMid: 1.07, wTop: 0.59, yTop: 1.22, crown: 0.048 }) },
+    { z: 0.08,  ring: makeBodyRing({ wBot: 0.81, yBot: 0.82, wMid: 0.71, yMid: 1.07, wTop: 0.59, yTop: 1.22, crown: 0.048 }) },
+    { z: 0.76,  ring: makeBodyRing({ wBot: 0.82, yBot: 0.79, wMid: 0.79, yMid: 0.81, wTop: 0.75, yTop: 0.82, crown: 0.025 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(cabinStations, redPaint));
+
+  addTaperedGlassQuad(tiltGroup, { zBot: 0.71, yBot: 0.835, wBot: 0.68, crownBot: 0.028, zTop: 0.08, yTop: 1.225, wTop: 0.54, crownTop: 0.052, offset: 0.032, mat: glassMat });
+  addTaperedGlassQuad(tiltGroup, { zBot: -1.70, yBot: 0.905, wBot: 0.65, crownBot: 0.028, zTop: -0.78, yTop: 1.225, wTop: 0.54, crownTop: 0.052, offset: 0.032, mat: rearGlassMat });
+  addTaperedSideWindows(tiltGroup, {
+    zRearBot: -1.32, zFrontBot: 0.56, yBot: 0.84, wBot: 0.815,
+    yMid: 1.07, wMid: 0.72,
+    zRearTop: -0.72, zFrontTop: 0.08, yTop: 1.19, wTop: 0.60,
+    bPillarZ: -0.40,
+    mat: glassMat, offset: 0.022,
+  });
+  addInteriorSeats(tiltGroup, { z: -0.28, y: 0.96 });
+
+  // Aggressive wide GT86 front grille & sleek flush swept-back LED headlights
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.21, 0.08), carbonMat);
+  grille.position.set(0, 0.36, 2.17);
+  tiltGroup.add(grille);
+
+  for (const side of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.14), carbonMat);
+    bezel.position.set(side * 0.56, 0.57, 2.10);
+    bezel.rotation.set(0.24, side * -0.26, side * -0.08);
+    tiltGroup.add(bezel);
+
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.06), headMat);
+    lamp.position.set(side * 0.57, 0.585, 2.155);
+    lamp.rotation.set(0.24, side * -0.26, side * -0.08);
+    tiltGroup.add(lamp);
+  }
+
+  // Carbon GT rear aero wing (Kanata's Blitz/SARD MFG spec wing!)
+  const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(1.80, 0.055, 0.28), carbonMat);
+  wingBlade.position.set(0, 1.12, -1.96);
+  wingBlade.rotation.x = 0.09;
+  tiltGroup.add(wingBlade);
+  for (const side of [-1, 1]) {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.26, 0.18), carbonMat);
+    pylon.position.set(side * 0.56, 0.99, -1.94);
+    tiltGroup.add(pylon);
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.32), carbonMat);
+    endplate.position.set(side * 0.90, 1.11, -1.96);
+    tiltGroup.add(endplate);
+  }
+
+  // Crisp GT86 smoked rear taillights (twin circular LED rings inside dark bezel — zero glare!)
+  const tailPanel = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.20, 0.06), carbonMat);
+  tailPanel.position.set(0, 0.71, -2.125);
+  tiltGroup.add(tailPanel);
+
+  const ringGeo = new THREE.TorusGeometry(0.065, 0.022, 8, 20);
+  for (const side of [-1, 1]) {
+    const ring = new THREE.Mesh(ringGeo, tailMat);
+    ring.position.set(side * 0.58, 0.71, -2.162);
+    tiltGroup.add(ring);
+
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.04), tailMat);
+    bar.position.set(side * 0.38, 0.71, -2.156);
+    tiltGroup.add(bar);
+  }
+
+  const badge = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.32, 0.10),
+    new THREE.MeshBasicMaterial({ map: createBadgeTexture('GT', '86', '#ffffff'), transparent: true })
+  );
+  badge.position.set(0, 0.825, -2.14);
+  badge.rotation.y = Math.PI;
+  tiltGroup.add(badge);
+
+  // Rear diffuser + dual symmetrical burnt-titanium exhausts
+  addRearDiffuser(tiltGroup, { z: -2.06, width: 1.44, y: 0.25, strakes: 4 });
+  const boostFlames = addExhausts(tiltGroup, [
+    [0.54, 0.24, -2.17, 0.068, 0],
+    [-0.54, 0.24, -2.17, 0.068, 0],
+  ]);
+
+  // Iconic MFG #86 white door number decals on both doors!
+  const numTex = createMfgNumberTexture('86', { textColor: '#ffffff', strokeColor: 'rgba(10,12,18,0.85)' });
+  const numMat = new THREE.MeshBasicMaterial({ map: numTex, transparent: true });
+  for (const side of [-1, 1]) {
+    const num = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.42), numMat);
+    num.position.set(side * 0.985, 0.60, -0.05);
+    num.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    tiltGroup.add(num);
+  }
+
+  addAeroMirrors(tiltGroup, { mat: carbonMat, x: 0.78, y: 0.90, z: 0.48 });
+  addPlates(tiltGroup, {
+    region: '湘南 300',
+    kana: 'な',
+    number: '86-004',
+    frontZ: 2.20,
+    frontY: 0.35,
+    rearZ: -2.15,
+    rearY: 0.44,
+  });
+
+  const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
+    wheelbaseFront: 1.28,
+    wheelbaseRear: -1.26,
+    trackHalf: 0.93,
+    rimColor: 0x4b5362,
+    lipColor: 0xdbe4f0,
+    spokes: 6,
+    caliperColor: 0xe62030,
+  });
+
+  return {
+    tailMat,
+    frontPivots,
+    wheelSpins,
+    boostFlames,
+    setBrakeLights(active) {
+      tailMat.color.setHex(active ? 0xff2238 : 0xa0121e);
+    },
+  };
+}
+
+// ============================================================================
+// 6. R35 — #9 Shun Aiba's Nissan GT-R NISMO (MF Ghost Godly Fifteen)
+// ============================================================================
+function buildR35(tiltGroup, root) {
+  const pearlWhite = createPaintMaterial({ color: 0xf4f7fc, roughness: 0.16, metalness: 0.24, clearcoat: 1.0, clearcoatRoughness: 0.06 });
+  const carbonMat = createPaintMaterial({ color: 0x141822, roughness: 0.36, metalness: 0.30, clearcoat: 0.7, clearcoatRoughness: 0.15 });
+  const nismoRed = new THREE.MeshBasicMaterial({ color: 0xe51a2e });
+  const glassMat = createGlassMaterial(false);
+  const rearGlassMat = createGlassMaterial(true);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xc21422 });
+  const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x520810 });
+
+  // Muscular wide-body R35 GT-R NISMO proportions
+  const bodyStations = [
+    { z: -2.26, ring: makeBodyRing({ wBot: 0.86, yBot: 0.27, wMid: 0.95, yMid: 0.62, wTop: 0.89, yTop: 0.91, crown: 0.025 }) },
+    { z: -1.92, ring: makeBodyRing({ wBot: 0.95, yBot: 0.24, wMid: 1.04, yMid: 0.63, wTop: 0.95, yTop: 0.92, crown: 0.03 }) },
+    { z: -1.30, ring: makeBodyRing({ wBot: 0.97, yBot: 0.23, wMid: 1.05, yMid: 0.64, wTop: 0.96, yTop: 0.92, crown: 0.03 }) },
+    { z: -0.05, ring: makeBodyRing({ wBot: 0.92, yBot: 0.23, wMid: 0.98, yMid: 0.61, wTop: 0.91, yTop: 0.89, crown: 0.025 }) },
+    { z: 0.86,  ring: makeBodyRing({ wBot: 0.93, yBot: 0.23, wMid: 0.99, yMid: 0.61, wTop: 0.92, yTop: 0.87, crown: 0.03 }) },
+    { z: 1.36,  ring: makeBodyRing({ wBot: 0.96, yBot: 0.23, wMid: 1.03, yMid: 0.59, wTop: 0.94, yTop: 0.84, crown: 0.035 }) },
+    { z: 2.04,  ring: makeBodyRing({ wBot: 0.90, yBot: 0.24, wMid: 0.96, yMid: 0.54, wTop: 0.88, yTop: 0.76, crown: 0.025 }) },
+    { z: 2.28,  ring: makeBodyRing({ wBot: 0.82, yBot: 0.27, wMid: 0.88, yMid: 0.48, wTop: 0.82, yTop: 0.68, crown: 0.02 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(bodyStations, pearlWhite));
+
+  // NISMO carbon aero kit + iconic crimson red lower accent pinstripes
+  const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.06, 0.34), carbonMat);
+  splitter.position.set(0, 0.22, 2.12);
+  tiltGroup.add(splitter);
+  const redFrontStrip = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.022, 0.04), nismoRed);
+  redFrontStrip.position.set(0, 0.22, 2.285);
+  tiltGroup.add(redFrontStrip);
+
+  for (const side of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 2.0), carbonMat);
+    skirt.position.set(side * 0.96, 0.23, 0);
+    tiltGroup.add(skirt);
+    const redSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 1.96), nismoRed);
+    redSkirt.position.set(side * 0.965, 0.22, 0);
+    tiltGroup.add(redSkirt);
+  }
+
+  // Sculpted R35 fastback coupe greenhouse
+  const cabinStations = [
+    { z: -1.68, ring: makeBodyRing({ wBot: 0.84, yBot: 0.90, wMid: 0.80, yMid: 0.92, wTop: 0.75, yTop: 0.93, crown: 0.025 }) },
+    { z: -0.78, ring: makeBodyRing({ wBot: 0.85, yBot: 0.89, wMid: 0.76, yMid: 1.15, wTop: 0.64, yTop: 1.32, crown: 0.048 }) },
+    { z: 0.22,  ring: makeBodyRing({ wBot: 0.85, yBot: 0.87, wMid: 0.75, yMid: 1.14, wTop: 0.64, yTop: 1.32, crown: 0.048 }) },
+    { z: 0.86,  ring: makeBodyRing({ wBot: 0.85, yBot: 0.85, wMid: 0.82, yMid: 0.87, wTop: 0.78, yTop: 0.88, crown: 0.025 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(cabinStations, pearlWhite));
+
+  addTaperedGlassQuad(tiltGroup, { zBot: 0.80, yBot: 0.895, wBot: 0.71, crownBot: 0.026, zTop: 0.24, yTop: 1.325, wTop: 0.58, crownTop: 0.052, offset: 0.032, mat: glassMat });
+  addTaperedGlassQuad(tiltGroup, { zBot: -1.60, yBot: 0.945, wBot: 0.70, crownBot: 0.026, zTop: -0.80, yTop: 1.325, wTop: 0.58, crownTop: 0.052, offset: 0.032, mat: rearGlassMat });
+  addTaperedSideWindows(tiltGroup, {
+    zRearBot: -1.32, zFrontBot: 0.64, yBot: 0.91, wBot: 0.845,
+    yMid: 1.15, wMid: 0.76,
+    zRearTop: -0.74, zFrontTop: 0.22, yTop: 1.29, wTop: 0.65,
+    bPillarZ: -0.32,
+    mat: glassMat, offset: 0.022,
+  });
+  addInteriorSeats(tiltGroup, { z: -0.26, y: 1.03 });
+
+  // Aggressive R35 blacked-out front grille + crimson GT-R badge + sharp swept LED headlights
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.34, 0.10), carbonMat);
+  grille.position.set(0, 0.44, 2.26);
+  tiltGroup.add(grille);
+
+  const gtrFrontBadge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.03), nismoRed);
+  gtrFrontBadge.position.set(0, 0.54, 2.315);
+  tiltGroup.add(gtrFrontBadge);
+
+  for (const side of [-1, 1]) {
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.16), carbonMat);
+    bezel.position.set(side * 0.66, 0.67, 2.19);
+    bezel.rotation.set(0.22, side * -0.28, side * -0.06);
+    tiltGroup.add(bezel);
+
+    const headlamp = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.075, 0.08), headMat);
+    headlamp.position.set(side * 0.67, 0.685, 2.25);
+    headlamp.rotation.set(0.22, side * -0.28, side * -0.06);
+    tiltGroup.add(headlamp);
+  }
+
+  // Tall carbon NISMO GT-R wing
+  const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.065, 0.30), carbonMat);
+  wingBlade.position.set(0, 1.21, -2.06);
+  tiltGroup.add(wingBlade);
+  for (const side of [-1, 1]) {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.30, 0.22), carbonMat);
+    pylon.position.set(side * 0.68, 1.06, -2.06);
+    tiltGroup.add(pylon);
+    const endp = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.20, 0.34), carbonMat);
+    endp.position.set(side * 0.94, 1.19, -2.06);
+    tiltGroup.add(endp);
+  }
+
+  // Unmistakable R35 quad round crimson tail rings (crisp, zero glare!)
+  const rearPanel = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.26, 0.05), carbonMat);
+  rearPanel.position.set(0, 0.75, -2.25);
+  tiltGroup.add(rearPanel);
+
+  const ringGeo = new THREE.TorusGeometry(0.086, 0.026, 8, 22);
+  const coreGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.03, 16);
+  coreGeo.rotateX(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    for (const ox of [0.44, 0.72]) {
+      const ring = new THREE.Mesh(ringGeo, tailRingMat);
+      ring.position.set(side * ox, 0.75, -2.282);
+      tiltGroup.add(ring);
+      const core = new THREE.Mesh(coreGeo, tailCoreMat);
+      core.position.set(side * ox, 0.75, -2.275);
+      tiltGroup.add(core);
+    }
+  }
+
+  // Rear diffuser + quad exhausts!
+  addRearDiffuser(tiltGroup, { z: -2.18, width: 1.54, y: 0.25, strakes: 5 });
+  const boostFlames = addExhausts(tiltGroup, [
+    [0.64, 0.24, -2.28, 0.062, 0],
+    [0.48, 0.24, -2.28, 0.062, 0],
+    [-0.48, 0.24, -2.28, 0.062, 0],
+    [-0.64, 0.24, -2.28, 0.062, 0],
+  ]);
+
+  // MFG #9 dark door numbers
+  const numTex = createMfgNumberTexture('9', { textColor: '#121620', strokeColor: 'rgba(255,255,255,0.8)' });
+  const numMat = new THREE.MeshBasicMaterial({ map: numTex, transparent: true });
+  for (const side of [-1, 1]) {
+    const num = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.42), numMat);
+    num.position.set(side * 1.005, 0.64, -0.04);
+    num.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    tiltGroup.add(num);
+  }
+
+  addAeroMirrors(tiltGroup, { mat: carbonMat, x: 0.83, y: 0.96, z: 0.54 });
+  addPlates(tiltGroup, {
+    region: '小田原 33',
+    kana: 'あ',
+    number: '9-350',
+    frontZ: 2.30,
+    frontY: 0.46,
+    rearZ: -2.275,
+    rearY: 0.44,
+  });
+
+  const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
+    wheelbaseFront: 1.34,
+    wheelbaseRear: -1.32,
+    trackHalf: 0.96,
+    rimColor: 0x262c38,
+    lipColor: 0xe51a2e,
+    spokes: 6,
+    caliperColor: 0xffd226,
+  });
+
+  return {
+    tailMat: tailRingMat,
+    frontPivots,
+    wheelSpins,
+    boostFlames,
+    setBrakeLights(active) {
+      tailRingMat.color.setHex(active ? 0xff2238 : 0xb41422);
+      tailCoreMat.color.setHex(active ? 0xff4a58 : 0x520810);
+    },
+  };
+}
+
+// ============================================================================
+// 7. A110 — #4 Kouki Sawatari's Alpine A110 (MF Ghost Godly Fifteen)
+// ============================================================================
+function buildA110(tiltGroup, root) {
+  const alpineBlue = createPaintMaterial({ color: 0x1668eb, roughness: 0.15, metalness: 0.42, clearcoat: 1.0, clearcoatRoughness: 0.05 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x121620, roughness: 0.42, metalness: 0.28 });
+  const glassMat = createGlassMaterial(false);
+  const rearGlassMat = createGlassMaterial(true);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81422 });
+
+  // Ultra-sleek curvaceous French mid-engine coupe
+  const bodyStations = [
+    { z: -2.10, ring: makeBodyRing({ wBot: 0.80, yBot: 0.26, wMid: 0.89, yMid: 0.55, wTop: 0.82, yTop: 0.81, crown: 0.03 }) },
+    { z: -1.78, ring: makeBodyRing({ wBot: 0.90, yBot: 0.23, wMid: 0.98, yMid: 0.56, wTop: 0.90, yTop: 0.84, crown: 0.035 }) },
+    { z: -1.22, ring: makeBodyRing({ wBot: 0.92, yBot: 0.22, wMid: 1.00, yMid: 0.57, wTop: 0.92, yTop: 0.84, crown: 0.035 }) },
+    { z: -0.05, ring: makeBodyRing({ wBot: 0.87, yBot: 0.22, wMid: 0.93, yMid: 0.54, wTop: 0.86, yTop: 0.80, crown: 0.03 }) },
+    { z: 0.72,  ring: makeBodyRing({ wBot: 0.89, yBot: 0.22, wMid: 0.95, yMid: 0.53, wTop: 0.87, yTop: 0.77, crown: 0.035 }) },
+    { z: 1.28,  ring: makeBodyRing({ wBot: 0.91, yBot: 0.23, wMid: 0.97, yMid: 0.51, wTop: 0.88, yTop: 0.74, crown: 0.04 }) },
+    { z: 1.90,  ring: makeBodyRing({ wBot: 0.85, yBot: 0.24, wMid: 0.90, yMid: 0.45, wTop: 0.81, yTop: 0.64, crown: 0.03 }) },
+    { z: 2.14,  ring: makeBodyRing({ wBot: 0.74, yBot: 0.27, wMid: 0.80, yMid: 0.40, wTop: 0.72, yTop: 0.54, crown: 0.02 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(bodyStations, alpineBlue));
+
+  const cabinStations = [
+    { z: -1.74, ring: makeBodyRing({ wBot: 0.78, yBot: 0.83, wMid: 0.74, yMid: 0.85, wTop: 0.68, yTop: 0.86, crown: 0.025 }) },
+    { z: -0.74, ring: makeBodyRing({ wBot: 0.80, yBot: 0.81, wMid: 0.70, yMid: 1.04, wTop: 0.57, yTop: 1.18, crown: 0.048 }) },
+    { z: 0.06,  ring: makeBodyRing({ wBot: 0.79, yBot: 0.79, wMid: 0.69, yMid: 1.04, wTop: 0.57, yTop: 1.18, crown: 0.048 }) },
+    { z: 0.74,  ring: makeBodyRing({ wBot: 0.80, yBot: 0.76, wMid: 0.77, yMid: 0.78, wTop: 0.73, yTop: 0.79, crown: 0.025 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(cabinStations, alpineBlue));
+
+  addTaperedGlassQuad(tiltGroup, { zBot: 0.68, yBot: 0.805, wBot: 0.66, crownBot: 0.028, zTop: 0.06, yTop: 1.185, wTop: 0.52, crownTop: 0.052, offset: 0.032, mat: glassMat });
+  addTaperedGlassQuad(tiltGroup, { zBot: -1.66, yBot: 0.875, wBot: 0.63, crownBot: 0.028, zTop: -0.76, yTop: 1.185, wTop: 0.52, crownTop: 0.052, offset: 0.032, mat: rearGlassMat });
+  addTaperedSideWindows(tiltGroup, {
+    zRearBot: -1.26, zFrontBot: 0.54, yBot: 0.81, wBot: 0.80,
+    yMid: 1.04, wMid: 0.70,
+    zRearTop: -0.70, zFrontTop: 0.06, yTop: 1.15, wTop: 0.58,
+    bPillarZ: -0.38,
+    mat: glassMat, offset: 0.022,
+  });
+  addInteriorSeats(tiltGroup, { z: -0.26, y: 0.93 });
+
+  // Signature Alpine A110 QUAD nose lights (2 outer headlamps + 2 inner round rally pods!)
+  const rallyGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.04, 16);
+  rallyGeo.rotateX(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    const outer = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.08), headMat);
+    outer.position.set(side * 0.58, 0.58, 2.08);
+    outer.rotation.y = side * -0.18;
+    tiltGroup.add(outer);
+
+    const inner = new THREE.Mesh(rallyGeo, headMat);
+    inner.position.set(side * 0.30, 0.56, 2.12);
+    tiltGroup.add(inner);
+  }
+
+  // Sleek horizontal Alpine X-signature LED rear tailbars
+  const tailPanel = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.16, 0.05), darkTrim);
+  tailPanel.position.set(0, 0.68, -2.09);
+  tiltGroup.add(tailPanel);
+  for (const side of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.04), tailMat);
+    bar.position.set(side * 0.50, 0.68, -2.118);
+    tiltGroup.add(bar);
+  }
+
+  // Center single racing exhaust + diffuser
+  addRearDiffuser(tiltGroup, { z: -2.02, width: 1.38, y: 0.24, strakes: 4 });
+  const boostFlames = addExhausts(tiltGroup, [[0.0, 0.24, -2.14, 0.074, 0]]);
+
+  // MFG #4 white door numbers
+  const numTex = createMfgNumberTexture('4', { textColor: '#ffffff', strokeColor: 'rgba(8,20,48,0.8)' });
+  const numMat = new THREE.MeshBasicMaterial({ map: numTex, transparent: true });
+  for (const side of [-1, 1]) {
+    const num = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.40), numMat);
+    num.position.set(side * 0.965, 0.57, -0.06);
+    num.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    tiltGroup.add(num);
+  }
+
+  addAeroMirrors(tiltGroup, { mat: alpineBlue, x: 0.77, y: 0.86, z: 0.44 });
+  addPlates(tiltGroup, {
+    region: '横浜 300',
+    kana: 'さ',
+    number: '4-110',
+    frontZ: 2.16,
+    frontY: 0.35,
+    rearZ: -2.115,
+    rearY: 0.43,
+  });
+
+  const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
+    wheelbaseFront: 1.24,
+    wheelbaseRear: -1.24,
+    trackHalf: 0.91,
+    rimColor: 0xdce6f4,
+    lipColor: 0xffffff,
+    spokes: 5,
+    caliperColor: 0x2688ff,
+  });
+
+  return {
+    tailMat,
+    frontPivots,
+    wheelSpins,
+    boostFlames,
+    setBrakeLights(active) {
+      tailMat.color.setHex(active ? 0xff2238 : 0xa4121e);
+    },
+  };
+}
+
+// ============================================================================
+// 8. CAYMAN — #12 Michael Beckenbauer's Porsche 718 Cayman S (MFG Champion)
+// ============================================================================
+function buildCayman(tiltGroup, root) {
+  const gtSilver = createPaintMaterial({ color: 0xc8d2de, roughness: 0.14, metalness: 0.58, clearcoat: 1.0, clearcoatRoughness: 0.05 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x131720, roughness: 0.40, metalness: 0.30 });
+  const glassMat = createGlassMaterial(false);
+  const rearGlassMat = createGlassMaterial(true);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81422 });
+
+  // Wide-hipped mid-engine Porsche 718 Cayman sculpted shell
+  const bodyStations = [
+    { z: -2.14, ring: makeBodyRing({ wBot: 0.83, yBot: 0.27, wMid: 0.92, yMid: 0.56, wTop: 0.85, yTop: 0.82, crown: 0.032 }) },
+    { z: -1.82, ring: makeBodyRing({ wBot: 0.93, yBot: 0.24, wMid: 1.02, yMid: 0.57, wTop: 0.93, yTop: 0.85, crown: 0.036 }) },
+    { z: -1.24, ring: makeBodyRing({ wBot: 0.95, yBot: 0.23, wMid: 1.04, yMid: 0.58, wTop: 0.95, yTop: 0.85, crown: 0.036 }) },
+    { z: -0.05, ring: makeBodyRing({ wBot: 0.89, yBot: 0.22, wMid: 0.95, yMid: 0.55, wTop: 0.88, yTop: 0.81, crown: 0.03 }) },
+    { z: 0.74,  ring: makeBodyRing({ wBot: 0.91, yBot: 0.22, wMid: 0.97, yMid: 0.54, wTop: 0.89, yTop: 0.78, crown: 0.035 }) },
+    { z: 1.30,  ring: makeBodyRing({ wBot: 0.93, yBot: 0.23, wMid: 0.99, yMid: 0.52, wTop: 0.90, yTop: 0.75, crown: 0.04 }) },
+    { z: 1.92,  ring: makeBodyRing({ wBot: 0.86, yBot: 0.24, wMid: 0.91, yMid: 0.45, wTop: 0.82, yTop: 0.64, crown: 0.03 }) },
+    { z: 2.16,  ring: makeBodyRing({ wBot: 0.75, yBot: 0.27, wMid: 0.81, yMid: 0.40, wTop: 0.73, yTop: 0.53, crown: 0.02 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(bodyStations, gtSilver));
+
+  const cabinStations = [
+    { z: -1.78, ring: makeBodyRing({ wBot: 0.80, yBot: 0.84, wMid: 0.76, yMid: 0.86, wTop: 0.70, yTop: 0.87, crown: 0.026 }) },
+    { z: -0.76, ring: makeBodyRing({ wBot: 0.82, yBot: 0.82, wMid: 0.71, yMid: 1.05, wTop: 0.58, yTop: 1.19, crown: 0.05 }) },
+    { z: 0.04,  ring: makeBodyRing({ wBot: 0.80, yBot: 0.80, wMid: 0.70, yMid: 1.05, wTop: 0.58, yTop: 1.20, crown: 0.05 }) },
+    { z: 0.74,  ring: makeBodyRing({ wBot: 0.82, yBot: 0.77, wMid: 0.78, yMid: 0.79, wTop: 0.74, yTop: 0.80, crown: 0.026 }) },
+  ];
+  tiltGroup.add(buildLoftedShell(cabinStations, gtSilver));
+
+  addTaperedGlassQuad(tiltGroup, { zBot: 0.68, yBot: 0.815, wBot: 0.67, crownBot: 0.028, zTop: 0.04, yTop: 1.205, wTop: 0.53, crownTop: 0.054, offset: 0.032, mat: glassMat });
+  addTaperedGlassQuad(tiltGroup, { zBot: -1.70, yBot: 0.885, wBot: 0.64, crownBot: 0.028, zTop: -0.78, yTop: 1.205, wTop: 0.53, crownTop: 0.054, offset: 0.032, mat: rearGlassMat });
+  addTaperedSideWindows(tiltGroup, {
+    zRearBot: -1.30, zFrontBot: 0.54, yBot: 0.82, wBot: 0.815,
+    yMid: 1.05, wMid: 0.715,
+    zRearTop: -0.72, zFrontTop: 0.04, yTop: 1.16, wTop: 0.59,
+    bPillarZ: -0.42,
+    mat: glassMat, offset: 0.022,
+  });
+  addInteriorSeats(tiltGroup, { z: -0.28, y: 0.94 });
+
+  // Porsche oval swept headlights + mid-engine side intakes
+  const ovalGeo = new THREE.SphereGeometry(0.14, 12, 10);
+  ovalGeo.scale(1.05, 0.55, 1.45);
+  for (const side of [-1, 1]) {
+    const headlamp = new THREE.Mesh(ovalGeo, headMat);
+    headlamp.position.set(side * 0.60, 0.62, 1.94);
+    headlamp.rotation.x = 0.28;
+    tiltGroup.add(headlamp);
+
+    const intake = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.34), darkTrim);
+    intake.position.set(side * 0.98, 0.52, -0.72);
+    tiltGroup.add(intake);
+  }
+
+  // GT4-style black rear wing + Porsche full-width dark accent bar & twin crimson LED bars
+  const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.055, 0.26), darkTrim);
+  wingBlade.position.set(0, 1.08, -1.96);
+  tiltGroup.add(wingBlade);
+  for (const side of [-1, 1]) {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.22, 0.16), darkTrim);
+    pylon.position.set(side * 0.52, 0.96, -1.95);
+    tiltGroup.add(pylon);
+  }
+
+  const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.15, 0.05), darkTrim);
+  tailStrip.position.set(0, 0.70, -2.13);
+  tiltGroup.add(tailStrip);
+  for (const side of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.075, 0.04), tailMat);
+    bar.position.set(side * 0.52, 0.70, -2.158);
+    tiltGroup.add(bar);
+  }
+
+  // Center twin exhausts + diffuser
+  addRearDiffuser(tiltGroup, { z: -2.06, width: 1.44, y: 0.24, strakes: 4 });
+  const boostFlames = addExhausts(tiltGroup, [
+    [0.10, 0.24, -2.17, 0.062, 0],
+    [-0.10, 0.24, -2.17, 0.062, 0],
+  ]);
+
+  // MFG #12 dark door numbers
+  const numTex = createMfgNumberTexture('12', { textColor: '#11151f', strokeColor: 'rgba(255,255,255,0.75)' });
+  const numMat = new THREE.MeshBasicMaterial({ map: numTex, transparent: true });
+  for (const side of [-1, 1]) {
+    const num = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.42), numMat);
+    num.position.set(side * 0.985, 0.59, -0.06);
+    num.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    tiltGroup.add(num);
+  }
+
+  addAeroMirrors(tiltGroup, { mat: gtSilver, x: 0.78, y: 0.87, z: 0.44 });
+  addPlates(tiltGroup, {
+    region: '品川 300',
+    kana: 'み',
+    number: '12-718',
+    frontZ: 2.18,
+    frontY: 0.35,
+    rearZ: -2.155,
+    rearY: 0.43,
+  });
+
+  const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
+    wheelbaseFront: 1.26,
+    wheelbaseRear: -1.24,
+    trackHalf: 0.94,
+    rimColor: 0x3b4250,
+    lipColor: 0xe6edf8,
+    spokes: 5,
+    caliperColor: 0xffd026,
+  });
+
+  return {
+    tailMat,
+    frontPivots,
+    wheelSpins,
+    boostFlames,
+    setBrakeLights(active) {
+      tailMat.color.setHex(active ? 0xff2238 : 0xa4121e);
+    },
+  };
+}
+
+// ============================================================================
 // Public Factory: createInitialDCar(modelId, { isPlayer })
+// Supports both Initial D (ae86, fd3s, fc3s, r32) & MF Ghost (gt86, r35, a110, cayman)!
 // ============================================================================
 export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const root = new THREE.Group();
   const tiltGroup = new THREE.Group();
   root.add(tiltGroup);
 
-  const { brakeGlowMat } = addGroundLighting(root, modelId, isPlayer);
+  const { setNightLights } = addGroundLighting(root, modelId, isPlayer);
 
   let parts;
   switch (modelId) {
@@ -1591,6 +2168,18 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
       break;
     case 'r32':
       parts = buildR32(tiltGroup, root);
+      break;
+    case 'gt86':
+      parts = buildGT86(tiltGroup, root);
+      break;
+    case 'r35':
+      parts = buildR35(tiltGroup, root);
+      break;
+    case 'a110':
+      parts = buildA110(tiltGroup, root);
+      break;
+    case 'cayman':
+      parts = buildCayman(tiltGroup, root);
       break;
     case 'ae86':
     default:
@@ -1605,9 +2194,9 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
     frontPivots: parts.frontPivots,
     wheelSpins: parts.wheelSpins,
     boostFlames: parts.boostFlames,
+    setNightLights,
     setBrakeLights(active) {
       parts.setBrakeLights(active);
-      brakeGlowMat.opacity = active ? 0.68 : 0.24;
     },
   };
 }
