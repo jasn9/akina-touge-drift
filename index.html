@@ -19,7 +19,7 @@
     <div class="hud-top-left">
       <div class="stat-pill position-pill">
         <span class="label">POS</span>
-        <span id="hud-pos" class="value">1<small>/4</small></span>
+        <span id="hud-pos" class="value">1<small>/6</small></span>
       </div>
       <div class="stat-pill">
         <span class="label">LAP</span>
@@ -39,7 +39,7 @@
       </div>
     </div>
 
-    <!-- Compact Sector / Death Area Fog Indicator -->
+    <!-- Compact Sector / Mountain Mist Indicator -->
     <div id="sector-alert" class="sector-alert hidden">
       <span id="sector-alert-tag" class="sector-tag">SECTOR 1</span>
       <span id="sector-alert-text" class="sector-text">Akina Uphill</span>
@@ -69,7 +69,7 @@
     <div class="gps-radar-wrap">
       <div class="minimap-box">
         <canvas id="minimap" width="172" height="172"></canvas>
-        <div id="minimap-label" class="minimap-label">MT. AKINA CIRCUIT</div>
+        <div id="minimap-label" class="minimap-label">AKINA × HAKONE PASS</div>
       </div>
     </div>
 
@@ -85,7 +85,7 @@
       </div>
     </div>
 
-    <!-- Bottom-Right: Minimalist Project Motor Racing Motorsport Telemetry & Tachometer -->
+    <!-- Bottom-Right: Minimalist Motorsport Telemetry & Tachometer -->
     <div class="hud-bottom-right">
       <div id="shift-leds" class="shift-leds" aria-hidden="true">
         <span></span><span></span><span></span><span></span>
@@ -151,13 +151,13 @@
     </div>
   </div>
 
-  <!-- Minimalist Grounded Start / Finish Menu Overlay -->
+  <!-- Soft Frosted Unified Start / Finish Menu Overlay -->
   <div id="overlay" class="overlay">
     <div class="modal">
-      <div id="overlay-badge" class="badge">INITIAL D • MT. AKINA CIRCUIT</div>
-      <h1 id="overlay-title">AKINA TOUGE</h1>
+      <div id="overlay-badge" class="badge">INITIAL D × MF GHOST • STREET RACE</div>
+      <h1 id="overlay-title">AKINA × HAKONE</h1>
       <p id="overlay-subtitle" class="subtitle">
-        <strong>AE86 Trueno</strong> vs. RX-7 FD, RX-7 FC &amp; GT-R R32. 2 laps climbing 118m uphill and descending the Akina hairpins.
+        <strong>AE86 Trueno</strong> vs. Initial D &amp; MF Ghost rivals across 2 uphill &amp; downhill laps with live mountain street traffic.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
@@ -168,16 +168,64 @@
         </div>
       </div>
 
-      <!-- Series Selector -->
-      <div class="selector-label">RACE SERIES</div>
-      <div class="route-selector" role="group" aria-label="Race Series Mode">
-        <button type="button" id="btn-mode-initiald" class="route-btn active" data-series="initiald">
-          <span class="route-title">Initial D</span>
-          <span class="route-meta">AE86 • FD3S • FC3S • R32</span>
+      <!-- Unified Car Selector (Initial D + MF Ghost) -->
+      <div class="selector-label">CHOOSE YOUR CAR</div>
+      <div id="car-selector" class="car-selector" role="group" aria-label="Choose Your Car">
+        <button type="button" class="car-btn active" data-car="ae86">
+          <span class="car-dot" style="background:#e4e8ee"></span>
+          <span class="car-info">
+            <span class="car-name">AE86 Trueno</span>
+            <span class="car-meta">Initial D • Light</span>
+          </span>
         </button>
-        <button type="button" id="btn-mode-mfg" class="route-btn" data-series="mfg">
-          <span class="route-title">MF Ghost</span>
-          <span class="route-meta">#86 GT86 • R35 • A110 • 718</span>
+        <button type="button" class="car-btn" data-car="gt86">
+          <span class="car-dot" style="background:#b3343e"></span>
+          <span class="car-info">
+            <span class="car-name">#86 GT86</span>
+            <span class="car-meta">MF Ghost • Agile</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="fd3s">
+          <span class="car-dot" style="background:#deb94f"></span>
+          <span class="car-info">
+            <span class="car-name">RX-7 FD3S</span>
+            <span class="car-meta">Initial D • Drift</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="r35">
+          <span class="car-dot" style="background:#d8dde6"></span>
+          <span class="car-info">
+            <span class="car-name">#9 GT-R NISMO</span>
+            <span class="car-meta">MF Ghost • Power</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="fc3s">
+          <span class="car-dot" style="background:#d2dae4"></span>
+          <span class="car-info">
+            <span class="car-name">RX-7 FC3S</span>
+            <span class="car-meta">Initial D • Balanced</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="a110">
+          <span class="car-dot" style="background:#4278b8"></span>
+          <span class="car-info">
+            <span class="car-name">#4 Alpine A110</span>
+            <span class="car-meta">MF Ghost • Mid-Eng</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="r32">
+          <span class="car-dot" style="background:#49576d"></span>
+          <span class="car-info">
+            <span class="car-name">GT-R R32</span>
+            <span class="car-meta">Initial D • AWD</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="cayman">
+          <span class="car-dot" style="background:#b8c2ce"></span>
+          <span class="car-info">
+            <span class="car-name">#12 718 Cayman</span>
+            <span class="car-meta">MF Ghost • Precision</span>
+          </span>
         </button>
       </div>
 
@@ -185,7 +233,7 @@
       <div class="selector-label">TIME OF DAY</div>
       <div class="theme-selector" role="group" aria-label="Background Theme">
         <button type="button" id="btn-theme-day" class="theme-btn active" data-theme="day">Day</button>
-        <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Sunset</button>
+        <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Dusk</button>
         <button type="button" id="btn-theme-night" class="theme-btn" data-theme="night">Night</button>
       </div>
 
@@ -206,7 +254,7 @@
         Touch: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> • <strong>DRIFT</strong> • <strong>N2O</strong>
       </div>
 
-      <button id="start-btn" class="start-btn">START RACE</button>
+      <button id="start-btn" class="start-btn">START STREET RACE</button>
 
       <div class="leaderboard-box">
         <div class="lb-title">BEST RUNS</div>

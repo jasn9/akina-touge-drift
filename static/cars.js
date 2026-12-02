@@ -123,25 +123,25 @@ function createBrakeRotorTexture() {
   return tex;
 }
 
-function createPaintMaterial({ color, roughness = 0.22, metalness = 0.20, clearcoat = 1.0, clearcoatRoughness = 0.045 }) {
+function createPaintMaterial({ color, roughness = 0.28, metalness = 0.16, clearcoat = 0.85, clearcoatRoughness = 0.11 }) {
   return new THREE.MeshPhysicalMaterial({
     color,
-    roughness,
-    metalness: Math.min(metalness, 0.28),
-    clearcoat,
-    clearcoatRoughness,
-    envMapIntensity: 1.28,
+    roughness: Math.max(roughness, 0.24),
+    metalness: Math.min(metalness, 0.24),
+    clearcoat: Math.min(clearcoat, 0.88),
+    clearcoatRoughness: Math.max(clearcoatRoughness, 0.10),
+    envMapIntensity: 0.92,
   });
 }
 
 function createGlassMaterial(isRear = false) {
   const mat = new THREE.MeshPhysicalMaterial({
-    color: isRear ? 0xffffff : 0x07101f,
-    roughness: 0.045,
-    metalness: 0.24,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.85,
+    color: isRear ? 0xe8edf2 : 0x182334,
+    roughness: 0.12,
+    metalness: 0.16,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.15,
   });
   if (isRear) {
     mat.map = createRearGlassTexture();
@@ -826,80 +826,80 @@ function addExhausts(parent, positions) {
   return boostFlames;
 }
 
-// Recessed dark wheel wells + deep-dish wheels with clearly visible spokes, rotors & colored calipers!
-function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, rimColor, lipColor = 0xe2eaf5, spokes = 5, caliperColor = 0xe62938 }) {
+// Recessed dark wheel wells + tucked deep-dish wheels that stay cleanly inside the fenders while driving & steering!
+function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, rimColor, lipColor = 0xd6dee8, spokes = 5, caliperColor = 0xc9424b }) {
   const radius = 0.34;
-  const width = 0.29;
+  const width = 0.24;
 
   // Dark inner wheel well liners tucked cleanly inside the fenders (prevents daylight leaking through arches)
-  const wellGeo = new THREE.CylinderGeometry(radius + 0.042, radius + 0.042, 0.34, 14, 1, false, 0, Math.PI);
+  const wellGeo = new THREE.CylinderGeometry(radius + 0.045, radius + 0.045, 0.30, 14, 1, false, 0, Math.PI);
   wellGeo.rotateZ(Math.PI / 2);
-  const wellBackGeo = new THREE.CircleGeometry(radius + 0.03, 14);
+  const wellBackGeo = new THREE.CircleGeometry(radius + 0.032, 14);
   wellBackGeo.rotateY(Math.PI / 2);
-  const wellMat = new THREE.MeshBasicMaterial({ color: 0x05070b, side: THREE.DoubleSide });
+  const wellMat = new THREE.MeshBasicMaterial({ color: 0x11151c, side: THREE.DoubleSide });
   for (const side of [-1, 1]) {
     for (const wz of [wheelbaseFront, wheelbaseRear]) {
       const well = new THREE.Mesh(wellGeo, wellMat);
-      well.position.set(side * (trackHalf - 0.13), radius, wz);
+      well.position.set(side * (trackHalf - 0.04), radius, wz);
       well.rotation.x = -Math.PI / 2;
       tiltGroup.add(well);
 
       const backPlate = new THREE.Mesh(wellBackGeo, wellMat);
-      backPlate.position.set(side * (trackHalf - 0.25), radius, wz);
+      backPlate.position.set(side * (trackHalf - 0.18), radius, wz);
       tiltGroup.add(backPlate);
     }
   }
 
-  // Open-ended tire tread + hollow donut sidewalls so deep-dish spokes, rotors & calipers are 100% visible!
+  // Open-ended tire tread + flush donut sidewalls so wheels sit tucked inside the fender lip
   const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 24, 1, true);
   tireGeo.rotateZ(Math.PI / 2);
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.86, metalness: 0.06, side: THREE.DoubleSide });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.88, metalness: 0.04, side: THREE.DoubleSide });
 
   const sidewallDiskGeo = new THREE.RingGeometry(radius * 0.62, radius, 24);
   sidewallDiskGeo.rotateY(Math.PI / 2);
 
-  // Rounded tire shoulder sidewall torus
-  const sidewallGeo = new THREE.TorusGeometry(radius * 0.83, 0.048, 8, 22);
+  // Flush rounded tire shoulder sidewall torus (stays strictly inside tire half-width)
+  const sidewallGeo = new THREE.TorusGeometry(radius * 0.83, 0.030, 8, 22);
   sidewallGeo.rotateY(Math.PI / 2);
 
-  // Deep recessed dark inner wheel dish (leaves room for visible rotor, caliper & proud spokes!)
+  // Deep recessed dark inner wheel dish (leaves room for visible rotor, caliper & spokes)
   const barrelGeo = new THREE.CylinderGeometry(radius * 0.64, radius * 0.64, width * 0.35, 18);
   barrelGeo.rotateZ(Math.PI / 2);
-  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x0a0d13, roughness: 0.55, metalness: 0.3 });
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x141820, roughness: 0.62, metalness: 0.22 });
 
-  const rotorGeo = new THREE.CylinderGeometry(radius * 0.53, radius * 0.53, 0.025, 20);
+  const rotorGeo = new THREE.CylinderGeometry(radius * 0.53, radius * 0.53, 0.022, 20);
   rotorGeo.rotateZ(Math.PI / 2);
   const rotorMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xe6ecf2,
     map: createBrakeRotorTexture(),
-    roughness: 0.24,
-    metalness: 0.88,
+    roughness: 0.32,
+    metalness: 0.72,
   });
 
-  const caliperGeo = new THREE.BoxGeometry(0.055, 0.13, 0.085);
-  const caliperMat = new THREE.MeshStandardMaterial({ color: caliperColor, roughness: 0.28, metalness: 0.35 });
+  const caliperGeo = new THREE.BoxGeometry(0.046, 0.125, 0.08);
+  const caliperMat = new THREE.MeshStandardMaterial({ color: caliperColor, roughness: 0.38, metalness: 0.25 });
 
   const rimMat = new THREE.MeshStandardMaterial({
     color: rimColor,
-    metalness: 0.52,
-    roughness: 0.24,
-    envMapIntensity: 1.5,
+    metalness: 0.44,
+    roughness: 0.30,
+    envMapIntensity: 1.05,
   });
   const lipMat = new THREE.MeshStandardMaterial({
     color: lipColor,
-    metalness: 0.88,
-    roughness: 0.14,
-    envMapIntensity: 1.7,
+    metalness: 0.72,
+    roughness: 0.22,
+    envMapIntensity: 1.15,
   });
 
-  const lipGeo = new THREE.TorusGeometry(radius * 0.63, 0.026, 10, 22);
+  const lipGeo = new THREE.TorusGeometry(radius * 0.63, 0.017, 10, 22);
   lipGeo.rotateY(Math.PI / 2);
 
-  const hubGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.05, 12);
+  const hubGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.04, 12);
   hubGeo.rotateZ(Math.PI / 2);
 
-  const spokeThick = spokes >= 8 ? 0.045 : 0.064;
-  const spokeGeo = new THREE.BoxGeometry(0.032, radius * 0.61, spokeThick);
+  const spokeThick = spokes >= 8 ? 0.042 : 0.060;
+  const spokeGeo = new THREE.BoxGeometry(0.026, radius * 0.60, spokeThick);
 
   const frontPivots = [];
   const wheelSpins = [];
@@ -914,9 +914,9 @@ function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, 
     const pivot = new THREE.Group();
     pivot.position.set(wx, wy, wz);
 
-    // Non-spinning colored brake caliper clearly peeking behind the spokes!
+    // Non-spinning colored brake caliper tucked cleanly behind the spokes
     const caliper = new THREE.Mesh(caliperGeo, caliperMat);
-    caliper.position.set(sideSign * width * 0.19, 0.04, isFront ? -0.115 : 0.115);
+    caliper.position.set(sideSign * width * 0.16, 0.04, isFront ? -0.11 : 0.11);
     pivot.add(caliper);
 
     const spinGroup = new THREE.Group();
@@ -939,29 +939,29 @@ function addWheels(root, tiltGroup, { wheelbaseFront, wheelbaseRear, trackHalf, 
     spinGroup.add(barrel);
 
     const outerSidewall = new THREE.Mesh(sidewallGeo, tireMat);
-    outerSidewall.position.x = sideSign * width * 0.42;
+    outerSidewall.position.x = sideSign * width * 0.36;
     spinGroup.add(outerSidewall);
 
     // Metallic ventilated brake rotor disc clearly visible behind spokes
     const rotor = new THREE.Mesh(rotorGeo, rotorMat);
-    rotor.position.x = sideSign * width * 0.14;
+    rotor.position.x = sideSign * width * 0.12;
     spinGroup.add(rotor);
 
-    // Deep-dish outer lip + proud metallic spokes + center hub!
-    const outerFaceX = sideSign * width * 0.44;
+    // Flush outer lip + recessed spokes + center hub (never sticks past tire wall)
+    const outerFaceX = sideSign * width * 0.40;
     const lip = new THREE.Mesh(lipGeo, lipMat);
-    lip.position.x = sideSign * width * 0.50;
+    lip.position.x = sideSign * width * 0.44;
     spinGroup.add(lip);
 
     const hub = new THREE.Mesh(hubGeo, rimMat);
-    hub.position.x = outerFaceX - sideSign * 0.03;
+    hub.position.x = outerFaceX - sideSign * 0.025;
     spinGroup.add(hub);
 
     for (let s = 0; s < spokes; s++) {
       const a = (s / spokes) * Math.PI * 2;
       const spoke = new THREE.Mesh(spokeGeo, rimMat);
       const rMid = radius * 0.31;
-      spoke.position.set(outerFaceX - sideSign * 0.04, Math.cos(a) * rMid, Math.sin(a) * rMid);
+      spoke.position.set(outerFaceX - sideSign * 0.032, Math.cos(a) * rMid, Math.sin(a) * rMid);
       spoke.rotation.x = a;
       spinGroup.add(spoke);
     }
@@ -1033,15 +1033,15 @@ function addGroundLighting(root, modelId, isPlayer) {
 // 1. AE86 — Takumi Fujiwara's Toyota Sprinter Trueno GT-APEX (Sculpted 3-Door)
 // ============================================================================
 function buildAE86(tiltGroup, root) {
-  const pandaWhite = createPaintMaterial({ color: 0xf4f7fc, roughness: 0.2, metalness: 0.2, clearcoat: 1.0, clearcoatRoughness: 0.08 });
-  const pandaBlack = createPaintMaterial({ color: 0x151923, roughness: 0.32, metalness: 0.28, clearcoat: 0.72, clearcoatRoughness: 0.16 });
-  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.68, metalness: 0.1 });
+  const pandaWhite = createPaintMaterial({ color: 0xe4e8ee, roughness: 0.28, metalness: 0.14, clearcoat: 0.82, clearcoatRoughness: 0.12 });
+  const pandaBlack = createPaintMaterial({ color: 0x222731, roughness: 0.36, metalness: 0.20, clearcoat: 0.65, clearcoatRoughness: 0.18 });
+  const rubberMat = new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.72, metalness: 0.08 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81624 });
-  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf6981e });
-  const fogMat = new THREE.MeshBasicMaterial({ color: 0xffd62e });
-  const reverseMat = new THREE.MeshBasicMaterial({ color: 0xe6eef8 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa6343e });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xdca04c });
+  const fogMat = new THREE.MeshBasicMaterial({ color: 0xe6cb78 });
+  const reverseMat = new THREE.MeshBasicMaterial({ color: 0xd8e0e8 });
 
   // Sculpted lower panda-black skirt & wraparound tapered bumpers
   const lowerStations = [
@@ -1195,11 +1195,11 @@ function buildAE86(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.26,
     wheelbaseRear: -1.24,
-    trackHalf: 0.89,
+    trackHalf: 0.78,
     rimColor: 0x525b6a,
-    lipColor: 0xdce4ef,
+    lipColor: 0xcfd7e2,
     spokes: 8,
-    caliperColor: 0xe62938,
+    caliperColor: 0xc9424b,
   });
 
   return {
@@ -1208,7 +1208,7 @@ function buildAE86(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff263e : 0xa61522);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
       for (const m of bloomMats) m.opacity = active ? 0.82 : 0.34;
     },
   };
@@ -1218,12 +1218,12 @@ function buildAE86(tiltGroup, root) {
 // 2. FD3S — Keisuke Takahashi's Mazda RX-7 Type R (Sculpted Curvaceous Fastback)
 // ============================================================================
 function buildFD3S(tiltGroup, root) {
-  const yellowMat = createPaintMaterial({ color: 0xffcc0a, roughness: 0.17, metalness: 0.28, clearcoat: 1.0, clearcoatRoughness: 0.07 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x13161e, roughness: 0.42, metalness: 0.26 });
+  const yellowMat = createPaintMaterial({ color: 0xdeb94f, roughness: 0.25, metalness: 0.20, clearcoat: 0.85, clearcoatRoughness: 0.11 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e222b, roughness: 0.48, metalness: 0.20 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81624 });
-  const amberMat = new THREE.MeshBasicMaterial({ color: 0xffa624 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa6343e });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xdca04c });
 
   // Curvaceous low-slung FD3S body with wide sculpted rear haunches & coke-bottle waist!
   const bodyStations = [
@@ -1354,11 +1354,11 @@ function buildFD3S(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.28,
     wheelbaseRear: -1.26,
-    trackHalf: 0.93,
-    rimColor: 0xe3b53c,
-    lipColor: 0xf4e0a8,
+    trackHalf: 0.82,
+    rimColor: 0xcfa94a,
+    lipColor: 0xe4d4a6,
     spokes: 5,
-    caliperColor: 0xff3b30,
+    caliperColor: 0xc94848,
   });
 
   return {
@@ -1367,7 +1367,7 @@ function buildFD3S(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff2238 : 0xa41420);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
       for (const m of bloomMats) m.opacity = active ? 0.82 : 0.34;
     },
   };
@@ -1377,12 +1377,12 @@ function buildFD3S(tiltGroup, root) {
 // 3. FC3S — Ryosuke Takahashi's Mazda Savanna RX-7 ∞ III (Sculpted Wedge)
 // ============================================================================
 function buildFC3S(tiltGroup, root) {
-  const whiteMat = createPaintMaterial({ color: 0xf2f6fd, roughness: 0.18, metalness: 0.22, clearcoat: 1.0, clearcoatRoughness: 0.08 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x151822, roughness: 0.44, metalness: 0.22 });
+  const whiteMat = createPaintMaterial({ color: 0xe4e8ef, roughness: 0.26, metalness: 0.16, clearcoat: 0.84, clearcoatRoughness: 0.12 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: 0.48, metalness: 0.18 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81624 });
-  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf5921d });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa6343e });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xdca04c });
 
   // Sculpted late-80s wedge coupe body with flared fenders & tapered nose/tail
   const bodyStations = [
@@ -1515,11 +1515,11 @@ function buildFC3S(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.28,
     wheelbaseRear: -1.26,
-    trackHalf: 0.91,
-    rimColor: 0xe2eaf5,
-    lipColor: 0xf6faff,
+    trackHalf: 0.80,
+    rimColor: 0xd4dce6,
+    lipColor: 0xe6ecf4,
     spokes: 5,
-    caliperColor: 0xe62938,
+    caliperColor: 0xc9424b,
   });
 
   return {
@@ -1528,7 +1528,7 @@ function buildFC3S(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff2238 : 0xa41420);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
       for (const m of bloomMats) m.opacity = active ? 0.82 : 0.34;
     },
   };
@@ -1538,15 +1538,15 @@ function buildFC3S(tiltGroup, root) {
 // 4. R32 — Takeshi Nakazato's Nissan Skyline GT-R (BNR32 Muscular 3-Box Coupe)
 // ============================================================================
 function buildR32(tiltGroup, root) {
-  const blackPearl = createPaintMaterial({ color: 0x263044, roughness: 0.17, metalness: 0.46, clearcoat: 1.0, clearcoatRoughness: 0.07 });
-  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x11151e, roughness: 0.48, metalness: 0.24 });
-  const intercoolerMat = new THREE.MeshStandardMaterial({ color: 0xd0ddef, roughness: 0.22, metalness: 0.86 });
+  const blackPearl = createPaintMaterial({ color: 0x354052, roughness: 0.26, metalness: 0.24, clearcoat: 0.82, clearcoatRoughness: 0.12 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.52, metalness: 0.20 });
+  const intercoolerMat = new THREE.MeshStandardMaterial({ color: 0xc4d0de, roughness: 0.28, metalness: 0.72 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
-  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf49620 });
-  const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xc81422 });
-  const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x5c0a12 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xebf1f8 });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xdca04c });
+  const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xb03640 });
+  const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x5c2026 });
 
   // Muscular 3-box BNR32 body with wide flared boxy fenders & flat horizontal trunk deck
   const bodyStations = [
@@ -1706,11 +1706,11 @@ function buildR32(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.32,
     wheelbaseRear: -1.30,
-    trackHalf: 0.94,
+    trackHalf: 0.83,
     rimColor: 0x7b8799,
-    lipColor: 0xcbd5e2,
+    lipColor: 0xc2ccd8,
     spokes: 5,
-    caliperColor: 0xf5b731,
+    caliperColor: 0xd9b052,
   });
 
   return {
@@ -1719,8 +1719,8 @@ function buildR32(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailRingMat.color.setHex(active ? 0xff243a : 0xbc1422);
-      tailCoreMat.color.setHex(active ? 0xff4c58 : 0x560a12);
+      tailRingMat.color.setHex(active ? 0xde4652 : 0xa6343e);
+      tailCoreMat.color.setHex(active ? 0xd9666e : 0x5c2026);
       for (const m of bloomMats) m.opacity = active ? 0.86 : 0.36;
     },
   };
@@ -1730,13 +1730,13 @@ function buildR32(tiltGroup, root) {
 // 5. GT86 — Kanata Katagiri's #86 Toyota GT86 (MF Ghost Protagonist!)
 // ============================================================================
 function buildGT86(tiltGroup, root) {
-  const redPaint = createPaintMaterial({ color: 0xc91220, roughness: 0.20, metalness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.045 });
-  const carbonMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: createCarbonFiberTexture(), roughness: 0.36, metalness: 0.32 });
-  const matteGrilleMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.72, metalness: 0.18 });
+  const redPaint = createPaintMaterial({ color: 0xb3343e, roughness: 0.25, metalness: 0.16, clearcoat: 0.85, clearcoatRoughness: 0.11 });
+  const carbonMat = new THREE.MeshStandardMaterial({ color: 0xe6eaf0, map: createCarbonFiberTexture(), roughness: 0.42, metalness: 0.26 });
+  const matteGrilleMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, roughness: 0.76, metalness: 0.14 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa81220 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xebf1f8 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0x9e323c });
 
   // Modern sculpted low-slung ZN6 Toyota GT86 body with wide flared fenders & aggressive front nose
   const bodyStations = [
@@ -1872,11 +1872,11 @@ function buildGT86(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.28,
     wheelbaseRear: -1.26,
-    trackHalf: 0.93,
+    trackHalf: 0.82,
     rimColor: 0x4b5362,
-    lipColor: 0xdbe4f0,
+    lipColor: 0xcfd7e2,
     spokes: 6,
-    caliperColor: 0xe62030,
+    caliperColor: 0xc9424b,
   });
 
   return {
@@ -1885,7 +1885,7 @@ function buildGT86(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff2238 : 0xa0121e);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
     },
   };
 }
@@ -1894,14 +1894,14 @@ function buildGT86(tiltGroup, root) {
 // 6. R35 — #9 Shun Aiba's Nissan GT-R NISMO (MF Ghost Godly Fifteen)
 // ============================================================================
 function buildR35(tiltGroup, root) {
-  const pearlWhite = createPaintMaterial({ color: 0xf4f7fc, roughness: 0.16, metalness: 0.24, clearcoat: 1.0, clearcoatRoughness: 0.06 });
-  const carbonMat = createPaintMaterial({ color: 0x141822, roughness: 0.36, metalness: 0.30, clearcoat: 0.7, clearcoatRoughness: 0.15 });
-  const nismoRed = new THREE.MeshBasicMaterial({ color: 0xe51a2e });
+  const pearlWhite = createPaintMaterial({ color: 0xe4e8ee, roughness: 0.25, metalness: 0.18, clearcoat: 0.84, clearcoatRoughness: 0.11 });
+  const carbonMat = createPaintMaterial({ color: 0x20252f, roughness: 0.42, metalness: 0.22, clearcoat: 0.65, clearcoatRoughness: 0.18 });
+  const nismoRed = new THREE.MeshBasicMaterial({ color: 0xc4424c });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
-  const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xc21422 });
-  const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x520810 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xebf1f8 });
+  const tailRingMat = new THREE.MeshBasicMaterial({ color: 0xaa3640 });
+  const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x5c2026 });
 
   // Muscular wide-body R35 GT-R NISMO proportions
   const bodyStations = [
@@ -2039,11 +2039,11 @@ function buildR35(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.34,
     wheelbaseRear: -1.32,
-    trackHalf: 0.96,
-    rimColor: 0x262c38,
-    lipColor: 0xe51a2e,
+    trackHalf: 0.84,
+    rimColor: 0x2c323e,
+    lipColor: 0xc44852,
     spokes: 6,
-    caliperColor: 0xffd226,
+    caliperColor: 0xd9b052,
   });
 
   return {
@@ -2052,8 +2052,8 @@ function buildR35(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailRingMat.color.setHex(active ? 0xff2238 : 0xb41422);
-      tailCoreMat.color.setHex(active ? 0xff4a58 : 0x520810);
+      tailRingMat.color.setHex(active ? 0xde4652 : 0xa6343e);
+      tailCoreMat.color.setHex(active ? 0xd9666e : 0x5c2026);
     },
   };
 }
@@ -2062,12 +2062,12 @@ function buildR35(tiltGroup, root) {
 // 7. A110 — #4 Kouki Sawatari's Alpine A110 (MF Ghost Godly Fifteen)
 // ============================================================================
 function buildA110(tiltGroup, root) {
-  const alpineBlue = createPaintMaterial({ color: 0x1668eb, roughness: 0.15, metalness: 0.42, clearcoat: 1.0, clearcoatRoughness: 0.05 });
-  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x121620, roughness: 0.42, metalness: 0.28 });
+  const alpineBlue = createPaintMaterial({ color: 0x4278b8, roughness: 0.25, metalness: 0.24, clearcoat: 0.85, clearcoatRoughness: 0.11 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x1c212b, roughness: 0.48, metalness: 0.22 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81422 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xebf1f8 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa6343e });
 
   // Ultra-sleek curvaceous French mid-engine coupe
   const bodyStations = [
@@ -2153,11 +2153,11 @@ function buildA110(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.24,
     wheelbaseRear: -1.24,
-    trackHalf: 0.91,
-    rimColor: 0xdce6f4,
-    lipColor: 0xffffff,
+    trackHalf: 0.80,
+    rimColor: 0xcfd8e4,
+    lipColor: 0xe6ecf4,
     spokes: 5,
-    caliperColor: 0x2688ff,
+    caliperColor: 0x568cc8,
   });
 
   return {
@@ -2166,7 +2166,7 @@ function buildA110(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff2238 : 0xa4121e);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
     },
   };
 }
@@ -2175,12 +2175,12 @@ function buildA110(tiltGroup, root) {
 // 8. CAYMAN — #12 Michael Beckenbauer's Porsche 718 Cayman S (MFG Champion)
 // ============================================================================
 function buildCayman(tiltGroup, root) {
-  const gtSilver = createPaintMaterial({ color: 0xc8d2de, roughness: 0.14, metalness: 0.58, clearcoat: 1.0, clearcoatRoughness: 0.05 });
-  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x131720, roughness: 0.40, metalness: 0.30 });
+  const gtSilver = createPaintMaterial({ color: 0xb8c2ce, roughness: 0.24, metalness: 0.28, clearcoat: 0.85, clearcoatRoughness: 0.11 });
+  const darkTrim = new THREE.MeshStandardMaterial({ color: 0x1c212b, roughness: 0.48, metalness: 0.22 });
   const glassMat = createGlassMaterial(false);
   const rearGlassMat = createGlassMaterial(true);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb81422 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xebf1f8 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xa6343e });
 
   // Wide-hipped mid-engine Porsche 718 Cayman sculpted shell
   const bodyStations = [
@@ -2278,11 +2278,11 @@ function buildCayman(tiltGroup, root) {
   const { frontPivots, wheelSpins } = addWheels(root, tiltGroup, {
     wheelbaseFront: 1.26,
     wheelbaseRear: -1.24,
-    trackHalf: 0.94,
-    rimColor: 0x3b4250,
-    lipColor: 0xe6edf8,
+    trackHalf: 0.82,
+    rimColor: 0x454d5c,
+    lipColor: 0xd6dee8,
     spokes: 5,
-    caliperColor: 0xffd026,
+    caliperColor: 0xd9b052,
   });
 
   return {
@@ -2291,7 +2291,7 @@ function buildCayman(tiltGroup, root) {
     wheelSpins,
     boostFlames,
     setBrakeLights(active) {
-      tailMat.color.setHex(active ? 0xff2238 : 0xa4121e);
+      tailMat.color.setHex(active ? 0xde4652 : 0x9c323c);
     },
   };
 }
@@ -2314,9 +2314,9 @@ const NFS_DETAIL_SPECS = {
 
 function addNfsExteriorDetails(tiltGroup, modelId) {
   const spec = NFS_DETAIL_SPECS[modelId] || NFS_DETAIL_SPECS.ae86;
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.32, metalness: 0.5 });
-  const chmslMat = new THREE.MeshBasicMaterial({ color: 0x5c0c14 });
-  const f1RainMat = spec.f1Light ? new THREE.MeshBasicMaterial({ color: 0x8e101c }) : null;
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.40, metalness: 0.35 });
+  const chmslMat = new THREE.MeshBasicMaterial({ color: 0x6b222a });
+  const f1RainMat = spec.f1Light ? new THREE.MeshBasicMaterial({ color: 0x8f2c36 }) : null;
 
   // 1. Crisp 3rd Center High-Mount Brake Light (CHMSL) mounted cleanly at upper rear glass edge
   const chmslGrp = new THREE.Group();
@@ -2363,7 +2363,7 @@ function addNfsExteriorDetails(tiltGroup, modelId) {
 
   // 5. Anodized motorsport rear tow hook ring tucked neatly clear of twin exhaust tips
   if (spec.towHook) {
-    const hookMat = new THREE.MeshStandardMaterial({ color: 0xd92638, roughness: 0.28, metalness: 0.72 });
+    const hookMat = new THREE.MeshStandardMaterial({ color: 0xc2404a, roughness: 0.34, metalness: 0.55 });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.01, 6, 12), hookMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0.28, 0.20, spec.diffZ - 0.09);
@@ -2372,8 +2372,8 @@ function addNfsExteriorDetails(tiltGroup, modelId) {
 
   return {
     setBrakeActive(active) {
-      chmslMat.color.setHex(active ? 0xff2438 : 0x5c0c14);
-      if (f1RainMat) f1RainMat.color.setHex(active ? 0xff283c : 0x8e101c);
+      chmslMat.color.setHex(active ? 0xde4652 : 0x6b222a);
+      if (f1RainMat) f1RainMat.color.setHex(active ? 0xde4652 : 0x8f2c36);
     },
   };
 }
@@ -2384,6 +2384,7 @@ function addNfsExteriorDetails(tiltGroup, modelId) {
 // ============================================================================
 export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
   const tiltGroup = new THREE.Group();
   root.add(tiltGroup);
 
@@ -2447,6 +2448,238 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
     setBrakeLights(active) {
       parts.setBrakeLights(active);
       nfsDetails.setBrakeActive(active);
+    },
+  };
+}
+
+// ============================================================================
+// Public Factory: createTrafficCar(style, colorHex)
+// Everyday Japanese street traffic (commuter sedan, boxy Kei van, compact hatch)
+// with soft eye-friendly muted paint, tucked wheels, and realistic road lighting!
+// ============================================================================
+export function createTrafficCar(style = 'sedan', colorHex = 0x9aa4ae) {
+  const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
+  const body = new THREE.Group();
+  root.add(body);
+
+  const paintMat = createPaintMaterial({
+    color: colorHex,
+    roughness: 0.34,
+    metalness: 0.14,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.16,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.72, metalness: 0.12 });
+  const glassMat = createGlassMaterial(false);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4f0e0 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb03a44 });
+
+  // Grounded soft contact shadow under traffic car
+  const shadowLen = style === 'kei' ? 4.1 : style === 'hatch' ? 4.2 : 4.7;
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.25, shadowLen),
+    new THREE.MeshBasicMaterial({
+      map: createContactShadowTexture(),
+      transparent: true,
+      opacity: 0.60,
+      depthWrite: false,
+    })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.set(0, 0.015, 0);
+  root.add(shadowMesh);
+
+  // Soft headlight pool projected ahead (visible at dusk/night, helps spot oncoming traffic!)
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: createHeadlightPoolTexture(),
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 13.0), poolMat);
+  poolMesh.rotation.x = -Math.PI / 2;
+  poolMesh.position.set(0, 0.032, 7.6);
+  root.add(poolMesh);
+
+  let wheelbaseFront = 1.24;
+  let wheelbaseRear = -1.24;
+  let trackHalf = 0.74;
+  let rearZ = -2.05;
+  let frontZ = 2.05;
+
+  if (style === 'kei') {
+    // Iconic boxy Japanese Kei tall-wagon (Honda N-Box / Suzuki Every silhouette)
+    wheelbaseFront = 1.12;
+    wheelbaseRear = -1.10;
+    trackHalf = 0.68;
+    rearZ = -1.78;
+    frontZ = 1.76;
+
+    const lower = [
+      { z: -1.78, ring: makeBodyRing({ wBot: 0.76, yBot: 0.26, wMid: 0.80, yMid: 0.56, wTop: 0.78, yTop: 0.88, crown: 0.015 }) },
+      { z: -1.20, ring: makeBodyRing({ wBot: 0.78, yBot: 0.24, wMid: 0.82, yMid: 0.56, wTop: 0.80, yTop: 0.88, crown: 0.015 }) },
+      { z:  0.80, ring: makeBodyRing({ wBot: 0.78, yBot: 0.24, wMid: 0.82, yMid: 0.56, wTop: 0.80, yTop: 0.88, crown: 0.015 }) },
+      { z:  1.45, ring: makeBodyRing({ wBot: 0.76, yBot: 0.25, wMid: 0.79, yMid: 0.54, wTop: 0.76, yTop: 0.82, crown: 0.02 }) },
+      { z:  1.76, ring: makeBodyRing({ wBot: 0.70, yBot: 0.28, wMid: 0.74, yMid: 0.50, wTop: 0.71, yTop: 0.72, crown: 0.015 }) },
+    ];
+    body.add(buildLoftedShell(lower, paintMat));
+
+    const cabin = [
+      { z: -1.70, ring: makeBodyRing({ wBot: 0.77, yBot: 0.87, wMid: 0.75, yMid: 1.24, wTop: 0.70, yTop: 1.56, crown: 0.03 }) },
+      { z: -0.90, ring: makeBodyRing({ wBot: 0.78, yBot: 0.87, wMid: 0.75, yMid: 1.25, wTop: 0.70, yTop: 1.58, crown: 0.035 }) },
+      { z:  0.76, ring: makeBodyRing({ wBot: 0.78, yBot: 0.87, wMid: 0.74, yMid: 1.24, wTop: 0.69, yTop: 1.56, crown: 0.035 }) },
+      { z:  1.30, ring: makeBodyRing({ wBot: 0.75, yBot: 0.82, wMid: 0.73, yMid: 0.85, wTop: 0.70, yTop: 0.88, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(cabin, paintMat));
+
+    addTaperedGlassQuad(body, { zBot: 1.24, yBot: 0.88, wBot: 0.63, crownBot: 0.02, zTop: 0.78, yTop: 1.54, wTop: 0.61, crownTop: 0.035, offset: 0.028, mat: glassMat });
+    addTaperedGlassQuad(body, { zBot: -1.68, yBot: 0.90, wBot: 0.64, crownBot: 0.02, zTop: -1.58, yTop: 1.52, wTop: 0.60, crownTop: 0.032, offset: 0.034, mat: glassMat });
+    addTaperedSideWindows(body, {
+      zRearBot: -1.52, zFrontBot: 1.04, yBot: 0.90, wBot: 0.775,
+      yMid: 1.24, wMid: 0.752,
+      zRearTop: -1.48, zFrontTop: 0.74, yTop: 1.50, wTop: 0.705,
+      bPillarZ: -0.10, mat: glassMat, offset: 0.02,
+    });
+  } else if (style === 'hatch') {
+    // Everyday Japanese compact hatchback (Honda Fit / Toyota Vitz)
+    wheelbaseFront = 1.18;
+    wheelbaseRear = -1.16;
+    trackHalf = 0.73;
+    rearZ = -1.88;
+    frontZ = 1.92;
+
+    const lower = [
+      { z: -1.88, ring: makeBodyRing({ wBot: 0.76, yBot: 0.27, wMid: 0.83, yMid: 0.56, wTop: 0.79, yTop: 0.86, crown: 0.02 }) },
+      { z: -1.16, ring: makeBodyRing({ wBot: 0.83, yBot: 0.24, wMid: 0.88, yMid: 0.56, wTop: 0.83, yTop: 0.87, crown: 0.025 }) },
+      { z:  0.00, ring: makeBodyRing({ wBot: 0.82, yBot: 0.24, wMid: 0.87, yMid: 0.55, wTop: 0.82, yTop: 0.85, crown: 0.025 }) },
+      { z:  1.18, ring: makeBodyRing({ wBot: 0.82, yBot: 0.24, wMid: 0.87, yMid: 0.54, wTop: 0.81, yTop: 0.80, crown: 0.03 }) },
+      { z:  1.92, ring: makeBodyRing({ wBot: 0.72, yBot: 0.27, wMid: 0.78, yMid: 0.46, wTop: 0.72, yTop: 0.64, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(lower, paintMat));
+
+    const cabin = [
+      { z: -1.74, ring: makeBodyRing({ wBot: 0.78, yBot: 0.85, wMid: 0.75, yMid: 0.90, wTop: 0.70, yTop: 0.94, crown: 0.025 }) },
+      { z: -1.04, ring: makeBodyRing({ wBot: 0.80, yBot: 0.86, wMid: 0.72, yMid: 1.16, wTop: 0.63, yTop: 1.38, crown: 0.045 }) },
+      { z:  0.24, ring: makeBodyRing({ wBot: 0.80, yBot: 0.84, wMid: 0.72, yMid: 1.15, wTop: 0.63, yTop: 1.38, crown: 0.045 }) },
+      { z:  0.96, ring: makeBodyRing({ wBot: 0.79, yBot: 0.80, wMid: 0.76, yMid: 0.82, wTop: 0.72, yTop: 0.84, crown: 0.025 }) },
+    ];
+    body.add(buildLoftedShell(cabin, paintMat));
+
+    addTaperedGlassQuad(body, { zBot: 0.90, yBot: 0.84, wBot: 0.65, crownBot: 0.024, zTop: 0.26, yTop: 1.36, wTop: 0.56, crownTop: 0.045, offset: 0.028, mat: glassMat });
+    addTaperedGlassQuad(body, { zBot: -1.66, yBot: 0.94, wBot: 0.64, crownBot: 0.024, zTop: -1.06, yTop: 1.36, wTop: 0.56, crownTop: 0.045, offset: 0.028, mat: glassMat });
+    addTaperedSideWindows(body, {
+      zRearBot: -1.46, zFrontBot: 0.74, yBot: 0.87, wBot: 0.795,
+      yMid: 1.14, wMid: 0.725,
+      zRearTop: -1.00, zFrontTop: 0.24, yTop: 1.33, wTop: 0.635,
+      bPillarZ: -0.24, mat: glassMat, offset: 0.02,
+    });
+  } else {
+    // Classic Japanese 4-door street commuter sedan (Toyota Corolla / Crown)
+    wheelbaseFront = 1.28;
+    wheelbaseRear = -1.26;
+    trackHalf = 0.76;
+    rearZ = -2.14;
+    frontZ = 2.14;
+
+    const lower = [
+      { z: -2.14, ring: makeBodyRing({ wBot: 0.78, yBot: 0.27, wMid: 0.85, yMid: 0.58, wTop: 0.80, yTop: 0.88, crown: 0.02 }) },
+      { z: -1.26, ring: makeBodyRing({ wBot: 0.86, yBot: 0.24, wMid: 0.92, yMid: 0.59, wTop: 0.86, yTop: 0.89, crown: 0.025 }) },
+      { z:  0.00, ring: makeBodyRing({ wBot: 0.85, yBot: 0.24, wMid: 0.91, yMid: 0.58, wTop: 0.85, yTop: 0.87, crown: 0.025 }) },
+      { z:  1.28, ring: makeBodyRing({ wBot: 0.85, yBot: 0.24, wMid: 0.91, yMid: 0.56, wTop: 0.84, yTop: 0.82, crown: 0.03 }) },
+      { z:  2.14, ring: makeBodyRing({ wBot: 0.74, yBot: 0.27, wMid: 0.80, yMid: 0.48, wTop: 0.74, yTop: 0.66, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(lower, paintMat));
+
+    const cabin = [
+      { z: -1.42, ring: makeBodyRing({ wBot: 0.82, yBot: 0.88, wMid: 0.78, yMid: 0.90, wTop: 0.74, yTop: 0.92, crown: 0.02 }) },
+      { z: -0.78, ring: makeBodyRing({ wBot: 0.82, yBot: 0.88, wMid: 0.74, yMid: 1.15, wTop: 0.64, yTop: 1.36, crown: 0.042 }) },
+      { z:  0.30, ring: makeBodyRing({ wBot: 0.82, yBot: 0.86, wMid: 0.74, yMid: 1.14, wTop: 0.64, yTop: 1.36, crown: 0.042 }) },
+      { z:  0.96, ring: makeBodyRing({ wBot: 0.81, yBot: 0.83, wMid: 0.78, yMid: 0.85, wTop: 0.74, yTop: 0.86, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(cabin, paintMat));
+
+    addTaperedGlassQuad(body, { zBot: 0.90, yBot: 0.87, wBot: 0.68, crownBot: 0.024, zTop: 0.32, yTop: 1.34, wTop: 0.58, crownTop: 0.042, offset: 0.028, mat: glassMat });
+    addTaperedGlassQuad(body, { zBot: -1.36, yBot: 0.93, wBot: 0.68, crownBot: 0.024, zTop: -0.80, yTop: 1.34, wTop: 0.58, crownTop: 0.042, offset: 0.028, mat: glassMat });
+    addTaperedSideWindows(body, {
+      zRearBot: -1.20, zFrontBot: 0.74, yBot: 0.89, wBot: 0.815,
+      yMid: 1.14, wMid: 0.745,
+      zRearTop: -0.74, zFrontTop: 0.30, yTop: 1.31, wTop: 0.645,
+      bPillarZ: -0.22, mat: glassMat, offset: 0.02,
+    });
+  }
+
+  // Front grille, headlights, rear taillights & commuter license plates
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.16, 0.06), trimMat);
+  grille.position.set(0, 0.44, frontZ - 0.01);
+  body.add(grille);
+
+  for (const side of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.05), headMat);
+    hl.position.set(side * 0.50, 0.58, frontZ - 0.01);
+    body.add(hl);
+
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.13, 0.05), tailMat);
+    tl.position.set(side * 0.50, 0.68, rearZ + 0.01);
+    body.add(tl);
+  }
+
+  addPlates(body, {
+    region: '群馬 500',
+    kana: 'さ',
+    number: String(1000 + Math.floor((colorHex % 8900))).slice(0, 2) + '-' + String(10 + (colorHex % 89)),
+    frontZ: frontZ + 0.015,
+    frontY: 0.36,
+    rearZ: rearZ - 0.01,
+    rearY: 0.46,
+  });
+
+  // Simple lightweight tucked commuter wheels (4 wheels that stay completely inside arches!)
+  const wRad = 0.32;
+  const wWid = 0.21;
+  const tireGeo = new THREE.CylinderGeometry(wRad, wRad, wWid, 18);
+  tireGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.88, metalness: 0.05 });
+  const hubGeo = new THREE.CylinderGeometry(wRad * 0.56, wRad * 0.56, wWid + 0.01, 14);
+  hubGeo.rotateZ(Math.PI / 2);
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0xbac2cc, roughness: 0.42, metalness: 0.45 });
+
+  const wheelSpins = [];
+  for (const [wx, wz] of [
+    [trackHalf, wheelbaseFront],
+    [-trackHalf, wheelbaseFront],
+    [trackHalf, wheelbaseRear],
+    [-trackHalf, wheelbaseRear],
+  ]) {
+    const spinGroup = new THREE.Group();
+    spinGroup.position.set(wx, wRad, wz);
+    spinGroup.add(new THREE.Mesh(tireGeo, tireMat));
+    spinGroup.add(new THREE.Mesh(hubGeo, hubMat));
+    root.add(spinGroup);
+    wheelSpins.push(spinGroup);
+  }
+
+  root.traverse((obj) => {
+    if (obj.isMesh && obj.material && !obj.material.transparent) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
+  return {
+    root,
+    wheelSpins,
+    halfL: style === 'kei' ? 1.80 : style === 'hatch' ? 1.92 : 2.15,
+    halfW: style === 'kei' ? 0.82 : style === 'hatch' ? 0.88 : 0.92,
+    setNightLights(mode) {
+      const isDay = mode === 'day';
+      const isSunset = mode === 'sunset';
+      poolMesh.visible = !isDay;
+      poolMat.opacity = isSunset ? 0.14 : 0.28;
+      shadowMesh.material.opacity = isDay ? 0.54 : 0.68;
+      tailMat.color.setHex(isDay ? 0xa03a42 : 0xd44a54);
+      headMat.color.setHex(isDay ? 0xe6e4da : 0xfff8e6);
     },
   };
 }
