@@ -55,6 +55,15 @@ const BTN_THEME_NIGHT = document.getElementById('btn-theme-night');
 const SECTOR_ALERT = document.getElementById('sector-alert');
 const SECTOR_ALERT_TAG = document.getElementById('sector-alert-tag');
 const SECTOR_ALERT_TEXT = document.getElementById('sector-alert-text');
+const SHIFT_LED_ELS = Array.from(document.querySelectorAll('#shift-leds span'));
+const TIRE_ELS = {
+  fl: document.getElementById('tire-fl'),
+  fr: document.getElementById('tire-fr'),
+  rl: document.getElementById('tire-rl'),
+  rr: document.getElementById('tire-rr'),
+};
+const BTN_CAM = document.getElementById('btn-cam');
+const CAMERA_LABELS = ['CHASE', 'SIM', 'HOOD', 'WIDE'];
 
 // Effective gravitational acceleration along mountain slopes (m/s² in game scale)
 const GRAVITY_ACCEL = 58.0;
@@ -69,11 +78,14 @@ const keys = {
   nos: false,
 };
 
-let cameraMode = 0; // 0: Chase, 1: Wide Drift, 2: Hood
+let cameraMode = 0; // 0: Chase, 1: 3D Sim Cockpit, 2: Hood, 3: Wide Drift
 let soundEnabled = true;
 let gameMode = 'initiald'; // 'initiald' (Mt. Akina AE86) or 'mfg' (MF Ghost #86 GT86)
 let skyTheme = 'night';    // 'day', 'sunset', or 'night'
-let envCtrl = null;        // Dynamic theme & volcanic fog controller returned by buildEnvironment
+let envCtrl = null;        // Dynamic theme, reverb & volcanic fog controller returned by buildEnvironment
+let cockpitRig = null;     // Interactive 3D motorsport driver cockpit (wheel, MoTeC shift LEDs, hood)
+let cockpitSteerSmooth = 0;
+let cockpitPrevSpeed = 0;
 
 const audio = new TougeAudio();
 
@@ -1680,6 +1692,73 @@ function buildEnvironment(scene, track, renderer) {
     scene.add(new THREE.Mesh(wallGeo, concreteMat));
   }
 
+  // ---- Iconic Japanese Mountain Concrete Rain Gutter (Initial D Inner Ditch!) ----
+  {
+    const gutPos = [];
+    const gutIdx = [];
+    for (let i = 0; i <= segCount; i++) {
+      const p = pts[i % n];
+      const r = track.getRight(p);
+      const gIn = halfW - 0.12;
+      const gOut = halfW + 0.56;
+      gutPos.push(
+        p.x + r.x * gIn, p.y + 0.055, p.z + r.z * gIn,
+        p.x + r.x * (gIn + 0.28), p.y - 0.14, p.z + r.z * (gIn + 0.28),
+        p.x + r.x * gOut, p.y + 0.08, p.z + r.z * gOut
+      );
+      if (i < segCount) {
+        const b = i * 3;
+        gutIdx.push(b, b + 1, b + 3, b + 1, b + 4, b + 3);
+        gutIdx.push(b + 1, b + 2, b + 4, b + 2, b + 5, b + 4);
+      }
+    }
+    const gutGeo = new THREE.BufferGeometry();
+    gutGeo.setAttribute('position', new THREE.Float32BufferAttribute(gutPos, 3));
+    gutGeo.setIndex(gutIdx);
+    gutGeo.computeVertexNormals();
+    scene.add(new THREE.Mesh(gutGeo, new THREE.MeshLambertMaterial({ color: 0x6f7479, side: THREE.DoubleSide })));
+  }
+
+  // ---- Instanced Motorsport Red/White Tire Barrier Stacks Outside Tight Hairpins (2 draw calls!) ----
+  {
+    const redTires = [];
+    const whiteTires = [];
+    for (let i = 0; i < n; i += 2) {
+      const p = pts[i];
+      const absC = Math.abs(p.curvature);
+      if (absC <= 0.019 || inRockShed(i)) continue;
+      const r = track.getRight(p);
+      const outSign = p.curvature > 0 ? -1 : 1;
+      const off = halfW + 1.28;
+      const tx = p.x + r.x * off * outSign;
+      const tz = p.z + r.z * off * outSign;
+      if (!isClearOfRoad(tx, tz, halfW + 0.9)) continue;
+      const bucket = ((i / 2) % 2 === 0) ? redTires : whiteTires;
+      bucket.push([tx, p.y + 0.34, tz]);
+      bucket.push([tx, p.y + 0.94, tz]);
+    }
+    const tireGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.56, 10);
+    const tDummy = new THREE.Object3D();
+    if (redTires.length > 0) {
+      const redInst = new THREE.InstancedMesh(tireGeo, new THREE.MeshLambertMaterial({ color: 0xb8262e }), redTires.length);
+      redTires.forEach(([x, y, z], idx) => {
+        tDummy.position.set(x, y, z);
+        tDummy.updateMatrix();
+        redInst.setMatrixAt(idx, tDummy.matrix);
+      });
+      scene.add(redInst);
+    }
+    if (whiteTires.length > 0) {
+      const whiteInst = new THREE.InstancedMesh(tireGeo, new THREE.MeshLambertMaterial({ color: 0xd8dce2 }), whiteTires.length);
+      whiteTires.forEach(([x, y, z], idx) => {
+        tDummy.position.set(x, y, z);
+        tDummy.updateMatrix();
+        whiteInst.setMatrixAt(idx, tDummy.matrix);
+      });
+      scene.add(whiteInst);
+    }
+  }
+
   // Scatter dense Japanese cedar trees up the lower & mid slopes of the central massif (0 extra draw calls!)
   for (let mIdx = 0; mIdx < 4; mIdx++) {
     const m = centralMassif[mIdx];
@@ -2052,6 +2131,13 @@ function buildEnvironment(scene, track, renderer) {
     updateShadowTarget(x, y, z) {
       keyLight.target.position.set(x, y, z);
       keyLight.position.set(x + keyOffset.x, y + keyOffset.y, z + keyOffset.z);
+    },
+
+    getEnvReverb(trackIndex) {
+      const idx = ((trackIndex % n) + n) % n;
+      if (inRockShed(idx)) return 0.92;
+      if (inRetainingWall(idx)) return 0.36;
+      return 0.08;
     },
 
     updateBanners(mode) {
@@ -2954,7 +3040,8 @@ function setupInput() {
     setKey(e.code, true);
 
     if (e.code === 'KeyC' && raceState === 'racing') {
-      cameraMode = (cameraMode + 1) % 3;
+      cameraMode = (cameraMode + 1) % 4;
+      if (BTN_CAM) BTN_CAM.textContent = CAMERA_LABELS[cameraMode];
     } else if (e.code === 'KeyT') {
       cycleSkyTheme();
     } else if (e.code === 'KeyR' && raceState === 'racing') {
@@ -3050,8 +3137,12 @@ function setupInput() {
   const btnReset = document.getElementById('btn-reset');
   const btnAudio = document.getElementById('btn-audio');
   if (btnCam) {
+    btnCam.textContent = CAMERA_LABELS[cameraMode];
     btnCam.addEventListener('click', () => {
-      if (raceState === 'racing') cameraMode = (cameraMode + 1) % 3;
+      if (raceState === 'racing') {
+        cameraMode = (cameraMode + 1) % 4;
+        btnCam.textContent = CAMERA_LABELS[cameraMode];
+      }
     });
   }
   if (btnThemeQuick) {
@@ -3437,8 +3528,246 @@ function resolveCarCollisions() {
   }
 }
 
+// ============================================================================
+// Project Motor Racing-Inspired Interactive 3D Driver Cockpit Rig
+// - Sculpted satin-carbon dash + slim A-pillars + roof-mounted rearview mirror
+// - Live rotating motorsport suede steering wheel w/ brushed spokes & 12-o'clock marker
+// - Live glowing 3D MoTeC digital race display + 10 3D Shift-Light LEDs
+// - Sleek curved painted hood with center power-dome & dark heat-extractor vents!
+// ============================================================================
+function createMotecDashTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 96;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#090e16';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = '#243448';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 250, 90);
+  // Subtle motorsport MoTeC telemetry bars & layout
+  ctx.fillStyle = '#182433';
+  ctx.fillRect(14, 14, 228, 16);
+  ctx.fillStyle = '#32de78';
+  ctx.fillRect(16, 16, 86, 12);
+  ctx.fillStyle = '#f5b82e';
+  ctx.fillRect(104, 16, 48, 12);
+  ctx.fillStyle = '#7892b0';
+  ctx.font = '700 13px monospace';
+  ctx.fillText('RPM', 18, 48);
+  ctx.fillText('OIL 94C', 18, 72);
+  ctx.fillText('BAR 1.2', 174, 48);
+  ctx.fillText('TIRE OK', 174, 72);
+  ctx.fillStyle = '#eef4ff';
+  ctx.font = '900 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('RACE', 128, 68);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function ensureCockpitRig() {
+  if (cockpitRig || !scene) return cockpitRig;
+
+  const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
+  root.visible = false;
+
+  // Readable satin interior materials (never crush to pure black silhouette!)
+  const dashMat = new THREE.MeshLambertMaterial({ color: 0x262c36, emissive: 0x0b0e13 });
+  const trimMat = new THREE.MeshLambertMaterial({ color: 0x343c48, emissive: 0x0d1016 });
+  const suedeMat = new THREE.MeshLambertMaterial({ color: 0x1e232c, emissive: 0x090b10 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, metalness: 0.72, roughness: 0.28, emissive: 0x161a20 });
+  const pillarMat = new THREE.MeshLambertMaterial({ color: 0x151921, emissive: 0x06080c });
+  const ventMat = new THREE.MeshLambertMaterial({ color: 0x12151b });
+  const hoodMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf2f5fa,
+    roughness: 0.24,
+    metalness: 0.16,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 0.52,
+  });
+
+  // Sleek curved automotive hood with subtle center power-dome & fender shoulders (zero blocky bricks!)
+  const hoodGeo = new THREE.PlaneGeometry(1.46, 1.30, 12, 6);
+  hoodGeo.rotateX(-Math.PI / 2);
+  const hPos = hoodGeo.attributes.position;
+  for (let i = 0; i < hPos.count; i++) {
+    const x = hPos.getX(i);
+    const z = hPos.getZ(i);
+    const nx = x / 0.73; // -1..+1
+    const nz = (z + 0.65) / 1.30; // 0 (cowl) -> 1 (nose)
+    // Gentle center power-dome + subtle curved outer fender crests + sleek nose drop
+    const dome = 0.026 * Math.exp(-nx * nx * 4.5);
+    const fenderCrest = 0.028 * Math.exp(-Math.pow((Math.abs(nx) - 0.84) / 0.16, 2));
+    const noseDrop = -0.10 * nz * nz;
+    hPos.setY(i, dome + fenderCrest + noseDrop);
+  }
+  hoodGeo.computeVertexNormals();
+  const hood = new THREE.Mesh(hoodGeo, hoodMat);
+  hood.position.set(0, 0.845, 1.44);
+  root.add(hood);
+
+  // Subtle recessed dark carbon hood heat-extractor vents
+  for (const side of [-1, 1]) {
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.22), ventMat);
+    vent.position.set(side * 0.34, 0.845, 1.38);
+    vent.rotation.x = 0.06;
+    root.add(vent);
+  }
+
+  // Windshield cowl & sculpted Alcantara dashboard deck with subtle silver accent bevel
+  const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.08, 0.30), pillarMat);
+  cowl.position.set(0, 0.855, 0.82);
+  root.add(cowl);
+
+  const dashTop = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.22, 0.50), dashMat);
+  dashTop.position.set(0, 0.76, 0.56);
+  root.add(dashTop);
+
+  const dashTrim = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.014, 0.02), trimMat);
+  dashTrim.position.set(0, 0.872, 0.33);
+  root.add(dashTrim);
+
+  // Driver position slightly right-of-center (RHD Touge layout framed cleanly on both desktop & mobile!)
+  const driverX = -0.14;
+  const binnacle = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.13, 0.22), trimMat);
+  binnacle.position.set(driverX, 0.915, 0.54);
+  root.add(binnacle);
+
+  // Live glowing 3D MoTeC-style racing display & 10 crisp 3D Shift-Light LEDs right above the wheel!
+  const motecBezel = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.022), pillarMat);
+  motecBezel.position.set(driverX, 0.955, 0.43);
+  motecBezel.rotation.x = -0.18;
+  root.add(motecBezel);
+
+  const motecScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.25, 0.085),
+    new THREE.MeshBasicMaterial({ map: createMotecDashTexture(), side: THREE.DoubleSide })
+  );
+  motecScreen.position.set(driverX, 0.955, 0.412);
+  motecScreen.rotation.y = Math.PI;
+  motecScreen.rotation.x = -0.18;
+  root.add(motecScreen);
+
+  const ledGeo = new THREE.BoxGeometry(0.017, 0.010, 0.010);
+  const dashLeds = [];
+  for (let i = 0; i < 10; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0x2a323e });
+    const led = new THREE.Mesh(ledGeo, mat);
+    led.position.set(driverX + (i - 4.5) * 0.023, 1.006, 0.422);
+    root.add(led);
+    dashLeds.push(mat);
+  }
+
+  // Interactive 3D Motorsport Suede Steering Wheel clearly visible in lower frame!
+  const wheelPivot = new THREE.Group();
+  wheelPivot.position.set(driverX, 0.865, 0.25);
+  wheelPivot.rotation.x = -0.22;
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.017, 10, 28), suedeMat);
+  wheelPivot.add(rim);
+
+  // Iconic motorsport 12-o'clock top alignment band (clearly shows live steering & counter-steer!)
+  const topStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.024, 0.036, 0.038),
+    new THREE.MeshBasicMaterial({ color: 0xf5c832 })
+  );
+  topStripe.position.set(0, 0.155, 0);
+  wheelPivot.add(topStripe);
+
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.038, 14), trimMat);
+  hub.rotation.x = Math.PI / 2;
+  wheelPivot.add(hub);
+
+  const hubCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 0.041, 14),
+    new THREE.MeshBasicMaterial({ color: 0xd92638 })
+  );
+  hubCap.rotation.x = Math.PI / 2;
+  wheelPivot.add(hubCap);
+
+  const spokeL = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.024, 0.014), metalMat);
+  spokeL.position.set(0.075, -0.01, 0.006);
+  const spokeR = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.024, 0.014), metalMat);
+  spokeR.position.set(-0.075, -0.01, 0.006);
+  const spokeB = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.135, 0.014), metalMat);
+  spokeB.position.set(0, -0.08, 0.006);
+  wheelPivot.add(spokeL, spokeR, spokeB);
+
+  for (const side of [-1, 1]) {
+    const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.085, 0.008), trimMat);
+    paddle.position.set(side * 0.10, 0.02, 0.032);
+    wheelPivot.add(paddle);
+  }
+  root.add(wheelPivot);
+
+  // Slim symmetric windshield A-pillars, upper roof header & compact high-mounted rearview mirror
+  for (const side of [-1, 1]) {
+    const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.68, 0.056), pillarMat);
+    aPillar.position.set(side * 0.68, 1.18, 0.50);
+    aPillar.rotation.x = -0.66;
+    aPillar.rotation.z = side * 0.14;
+    root.add(aPillar);
+  }
+  const roofBar = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.055, 0.12), pillarMat);
+  roofBar.position.set(0, 1.43, 0.28);
+  root.add(roofBar);
+
+  const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.055, 0.018), pillarMat);
+  mirrorStem.position.set(0.08, 1.39, 0.42);
+  root.add(mirrorStem);
+  const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.042, 0.020), pillarMat);
+  mirror.position.set(0.08, 1.365, 0.42);
+  root.add(mirror);
+  const mirrorFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.155, 0.032),
+    new THREE.MeshBasicMaterial({ color: 0x263446 })
+  );
+  mirrorFace.position.set(0.08, 1.365, 0.409);
+  mirrorFace.rotation.y = Math.PI;
+  root.add(mirrorFace);
+
+  scene.add(root);
+  cockpitRig = {
+    root,
+    wheelPivot,
+    dashLeds,
+    hoodMat,
+    topStripeMat: topStripe.material,
+    setCarColor(isMfg) {
+      hoodMat.color.setHex(isMfg ? 0xc41422 : 0xeff3f8);
+      topStripe.material.color.setHex(isMfg ? 0xf5c832 : 0xe82c3a);
+    },
+    updateDashLeds(rpmNorm, nowMs) {
+      const litCount = Math.floor(clamp((rpmNorm - 0.34) / 0.60, 0, 1) * 10);
+      const redlineFlash = rpmNorm > 0.92 && Math.floor(nowMs / 65) % 2 === 0;
+      for (let i = 0; i < 10; i++) {
+        if (redlineFlash) {
+          dashLeds[i].color.setHex(0xff2634);
+        } else if (i < litCount) {
+          dashLeds[i].color.setHex(i < 4 ? 0x32de78 : i < 7 ? 0xf5b82e : 0xf02c38);
+        } else {
+          dashLeds[i].color.setHex(0x242c36);
+        }
+      }
+    },
+  };
+  cockpitRig.setCarColor(gameMode === 'mfg');
+  return cockpitRig;
+}
+
 function updateCamera(dt) {
   if (!player) return;
+
+  const rig = ensureCockpitRig();
+  const isCockpit = raceState === 'racing' && cameraMode === 1;
+  if (rig) rig.root.visible = isCockpit;
+  if (player.visual && player.visual.root) {
+    player.visual.root.visible = !isCockpit;
+  }
 
   if (raceState !== 'racing') {
     // Showcase orbit closer to the AE86 and rivals on the Akina grid (offset right so left menu stays clear!)
@@ -3454,7 +3783,7 @@ function updateCamera(dt) {
     return;
   }
 
-  // Decay collision camera shake smoothly
+  // Decay collision camera shake smoothly + subtle high-speed tarmac micro-vibration
   let shakeX = 0;
   let shakeY = 0;
   if (cameraShake > 0.005) {
@@ -3465,22 +3794,61 @@ function updateCamera(dt) {
     cameraShake = 0;
   }
 
+  const speedVib = clamp((player.speed - 22) / 55, 0, 1) * 0.009;
+  const vibY = Math.sin(performance.now() * 0.055) * speedVib;
+
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
-
   const slopeSin = Math.sin(-player.roadSlopePitch || 0); // <0 downhill, >0 uphill
 
+  // 1. Project Motor Racing Interactive 3D Driver Cockpit Camera!
+  if (cameraMode === 1 && rig) {
+    const accelG = clamp((player.speed - cockpitPrevSpeed) / Math.max(dt, 0.008) / 28, -1, 1);
+    cockpitPrevSpeed = player.speed;
+    const targetSteer = player.ctrl ? player.ctrl.steer : 0;
+    cockpitSteerSmooth += (targetSteer - cockpitSteerSmooth) * (1 - Math.exp(-13 * dt));
+
+    rig.root.position.set(player.x, player.y + 0.04, player.z);
+    rig.root.rotation.set(
+      (player.roadSlopePitch || 0) + (player.visualPitch || 0) * 0.65,
+      player.heading,
+      (player.visualRoll || 0) * 0.55
+    );
+    rig.wheelPivot.rotation.z = -cockpitSteerSmooth * 2.05;
+    rig.setCarColor(gameMode === 'mfg');
+
+    const { rpmNorm } = computeGearRpm(player.speed);
+    rig.updateDashLeds(rpmNorm, performance.now());
+    rig.root.updateMatrixWorld(true);
+
+    // Driver head G-force inertia + subtle drift apex look-ahead (frames steering wheel, MoTeC & curved hood cleanly!)
+    const driverX = -0.14;
+    const gLat = clamp(-cockpitSteerSmooth * 0.028 - (player.slipAngleDeg || 0) * 0.001, -0.05, 0.05);
+    const gLon = clamp(-accelG * 0.04, -0.05, 0.05);
+    const eyeLocal = new THREE.Vector3(driverX + gLat + shakeX * 0.14, 1.135 + vibY + shakeY * 0.12, -0.17 + gLon);
+    const lookApex = cockpitSteerSmooth * 2.1 + clamp((player.slipAngleDeg || 0) * 0.07, -2.2, 2.2);
+    const lookLocal = new THREE.Vector3(driverX + lookApex, 0.96, 24.0);
+
+    camera.position.copy(rig.root.localToWorld(eyeLocal));
+    camera.lookAt(rig.root.localToWorld(lookLocal));
+
+    const cockpitFov = 62 + clamp((player.speed / 65) * 9, 0, 9) + (player.nosActive ? 6 : 0);
+    camera.fov += (cockpitFov - camera.fov) * (1 - Math.exp(-7 * dt));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  // 2. Hood / Bumper Sim Cam aligned to mountain slope
   if (cameraMode === 2) {
-    // Hood / bumper view aligned to mountain slope
-    camera.position.set(player.x + fx * 1.1 + shakeX * 0.4, player.y + 1.58 + shakeY * 0.4, player.z + fz * 1.1);
+    camera.position.set(player.x + fx * 1.1 + shakeX * 0.35, player.y + 1.54 + vibY + shakeY * 0.35, player.z + fz * 1.1);
     camera.lookAt(player.x + fx * 26, player.y + 1.12 + slopeSin * 20, player.z + fz * 26);
-    const hoodFov = 70 + (player.nosActive ? 9 : 0);
+    const hoodFov = 68 + clamp((player.speed / 65) * 8, 0, 8) + (player.nosActive ? 8 : 0);
     camera.fov += (hoodFov - camera.fov) * (1 - Math.exp(-6 * dt));
     camera.updateProjectionMatrix();
     return;
   }
 
-  // Blend heading & velocity direction so camera swings cinematically into drifts
+  // 0: Chase Cam & 3: Wide Drift Cam — blend heading & velocity direction for smooth drift swing
   let dirX = fx;
   let dirZ = fz;
   if (player.speed > 8) {
@@ -3493,15 +3861,14 @@ function updateCamera(dt) {
     dirZ /= len;
   }
 
-  const distBack = (cameraMode === 1 ? 12.8 : 8.8) + (player.nosActive ? 0.85 : 0);
-  const height = cameraMode === 1 ? 5.1 : 3.45;
+  const isWide = cameraMode === 3;
+  const distBack = (isWide ? 12.6 : 8.6) + (player.nosActive ? 0.85 : 0);
+  const height = isWide ? 5.0 : 3.35;
 
-  // Match road elevation behind & ahead so chase camera shows steep downhill plunges & uphill climbs dramatically!
   const targetCamX = player.x - dirX * distBack;
   const targetCamY = player.y + height - slopeSin * distBack * 0.55;
   const targetCamZ = player.z - dirZ * distBack;
 
-  // Frame-rate-independent exponential damping (butter-smooth at 30, 60, or 120 Hz!)
   const followXZ = 1 - Math.exp(-10.5 * dt);
   const followY = 1 - Math.exp(-8.5 * dt);
   camPos.x += (targetCamX - camPos.x) * followXZ;
@@ -3517,11 +3884,11 @@ function updateCamera(dt) {
   camLook.y += (lookTargetY - camLook.y) * (1 - Math.exp(-10 * dt));
   camLook.z += (lookTargetZ - camLook.z) * lookAlpha;
 
-  camera.position.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z);
+  camera.position.set(camPos.x + shakeX, camPos.y + vibY + shakeY, camPos.z);
   camera.lookAt(camLook);
 
-  // Speed-sensitive FOV with dramatic NFS Nitrous surge
-  const targetFov = 62 + clamp((player.speed / 60) * 14, 0, 14) + (player.nosActive ? 10 : 0);
+  // Speed-sensitive FOV with longitudinal G-force acceleration expansion
+  const targetFov = 60 + clamp((player.speed / 60) * 14, 0, 14) + (player.nosActive ? 10 : 0);
   camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
   camera.updateProjectionMatrix();
 }
@@ -3789,6 +4156,50 @@ function updateHUD() {
   if (BAR_NOS) BAR_NOS.style.width = `${clamp(player.nos, 0, 100)}%`;
   if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
 
+  // Project Motor Racing 12-LED Progressive Shift Light Bar (green -> amber -> flashing crimson!)
+  if (SHIFT_LED_ELS.length === 12) {
+    const lit = Math.floor(clamp((rpmNorm - 0.36) / 0.60, 0, 1) * 12);
+    const flash = rpmNorm > 0.92 && Math.floor(performance.now() / 65) % 2 === 0;
+    for (let i = 0; i < 12; i++) {
+      const el = SHIFT_LED_ELS[i];
+      if (flash) {
+        el.className = 'on-red';
+      } else if (i < lit) {
+        el.className = i < 4 ? 'on-green' : i < 8 ? 'on-amber' : 'on-red';
+      } else {
+        el.className = '';
+      }
+    }
+  }
+
+  // Live 4-Corner Tire Load & Drift Thermal Telemetry (FL/FR/RL/RR)
+  if (TIRE_ELS.fl && TIRE_ELS.fr && TIRE_ELS.rl && TIRE_ELS.rr) {
+    const steer = player.ctrl ? player.ctrl.steer : 0; // +Left, -Right
+    const brakeHeat = player.ctrl && player.ctrl.brake ? 0.52 : 0;
+    const driftHeat = player.isDrifting ? clamp((player.slipAngleDeg || 0) / 36, 0.25, 1.0) : 0;
+    const cornerLoad = clamp(Math.abs(steer) * (player.speed / 45), 0, 0.65);
+    const flHeat = clamp(0.14 + brakeHeat + (steer < 0 ? cornerLoad : 0.08), 0, 1);
+    const frHeat = clamp(0.14 + brakeHeat + (steer > 0 ? cornerLoad : 0.08), 0, 1);
+    const rlHeat = clamp(0.16 + driftHeat * 0.85 + (steer < 0 ? cornerLoad * 0.7 : 0.06), 0, 1);
+    const rrHeat = clamp(0.16 + driftHeat * 0.85 + (steer > 0 ? cornerLoad * 0.7 : 0.06), 0, 1);
+    const applyTireStyle = (el, heat) => {
+      if (heat > 0.66) {
+        el.style.backgroundColor = 'rgba(232, 54, 66, 0.42)';
+        el.style.borderColor = 'rgba(244, 78, 88, 0.85)';
+      } else if (heat > 0.36) {
+        el.style.backgroundColor = 'rgba(238, 174, 48, 0.34)';
+        el.style.borderColor = 'rgba(246, 188, 66, 0.78)';
+      } else {
+        el.style.backgroundColor = 'rgba(72, 198, 128, 0.22)';
+        el.style.borderColor = 'rgba(72, 198, 128, 0.55)';
+      }
+    };
+    applyTireStyle(TIRE_ELS.fl, flHeat);
+    applyTireStyle(TIRE_ELS.fr, frHeat);
+    applyTireStyle(TIRE_ELS.rl, rlHeat);
+    applyTireStyle(TIRE_ELS.rr, rrHeat);
+  }
+
   drawTachometer(rpmNorm, player.nos / 100, player.nosActive);
 
   if (player.isDrifting || player.driftCombo > 25) {
@@ -3870,12 +4281,24 @@ function animate(timestamp) {
     const speedNorm = clamp(player.speed / 60, 0, 1.25);
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
     const boostActive = player.nosActive || player.driftBoostTimer > 0;
-    audio.update(rpmNorm, gear, speedNorm, playerInput.throttle > 0 || player.nosActive, driftIntensity, boostActive, true, soundEnabled);
+    const envReverb = envCtrl && envCtrl.getEnvReverb ? envCtrl.getEnvReverb(player.trackIndex) : 0.08;
+    audio.update(
+      rpmNorm,
+      gear,
+      speedNorm,
+      playerInput.throttle > 0 || player.nosActive,
+      driftIntensity,
+      boostActive,
+      true,
+      soundEnabled,
+      envReverb,
+      cameraMode === 1
+    );
   } else {
     if (envCtrl && envCtrl.updateDeathAreaFog) {
       envCtrl.updateDeathAreaFog(0.0, dt);
     }
-    audio.update(0, 1, 0, false, 0, false, false, soundEnabled);
+    audio.update(0, 1, 0, false, 0, false, false, soundEnabled, 0.08, false);
   }
 
   // Keep real-time soft sun/moon shadow frustum centered around the player car!
