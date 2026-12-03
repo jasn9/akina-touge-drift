@@ -1,5 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
 import { RGBELoader } from './vendor/RGBELoader.js';
+import { EffectComposer } from './vendor/postprocessing/EffectComposer.js';
+import { RenderPass } from './vendor/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from './vendor/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from './vendor/postprocessing/OutputPass.js';
 import { createInitialDCar, createTrafficCar, preloadCarAssets } from './cars.js';
 import { TougeAudio } from './audio.js';
 
@@ -51,6 +55,9 @@ const SUM_POS = document.getElementById('sum-pos');
 const SUM_TIME = document.getElementById('sum-time');
 const SUM_DRIFT = document.getElementById('sum-drift');
 const OVERLAY_BADGE = document.getElementById('overlay-badge');
+const INTRO_COUNTDOWN = document.getElementById('intro-countdown');
+const INTRO_SUB = document.getElementById('intro-sub');
+const INTRO_NUM = document.getElementById('intro-num');
 const FINISH_BANNER = document.getElementById('finish-banner');
 const FINISH_BANNER_POS = document.getElementById('finish-banner-pos');
 const FINISH_BANNER_SUB = document.getElementById('finish-banner-sub');
@@ -70,6 +77,7 @@ const CAR_BUTTONS = Array.from(document.querySelectorAll('#car-selector .car-btn
 const BTN_THEME_DAY = document.getElementById('btn-theme-day');
 const BTN_THEME_SUNSET = document.getElementById('btn-theme-sunset');
 const BTN_THEME_NIGHT = document.getElementById('btn-theme-night');
+const BTN_SURFACE = document.getElementById('btn-surface-toggle');
 const BTN_PURSUIT = document.getElementById('btn-pursuit-toggle');
 const SECTOR_ALERT = document.getElementById('sector-alert');
 const SECTOR_ALERT_TAG = document.getElementById('sector-alert-tag');
@@ -123,10 +131,13 @@ const keys = {
 let cameraMode = 0; // 0: Chase, 1: 3D Sim Cockpit, 2: Hood, 3: Wide Drift
 let soundEnabled = true;
 let policeEnabled = true;        // Active SCPD Police Interceptor pursuit toggle!
+let roadSurface = 'dry';         // 'dry' | 'damp' (After-Rain Glossy Reflections + Drizzle + Water Spray!)
 let selectedCarId = 'f458_red';  // Default hero car: real High-Poly Draco Ferrari 458 Italia GLB!
 let gameMode = 'exotic';         // Derived audio engine profile ('exotic', 'initiald', or 'mfg')
 let skyTheme = 'day';            // 'day', 'sunset', or 'night'
 let envCtrl = null;              // Dynamic HDRI, PBR, reverb & mist controller returned by buildEnvironment
+let composer = null;             // Three.js EffectComposer (Selective HDR Bloom + ACES OutputPass)
+let bloomPass = null;
 let cockpitRig = null;           // Interactive 3D motorsport driver cockpit
 let cockpitSteerSmooth = 0;
 let cockpitPrevSpeed = 0;
@@ -135,8 +146,13 @@ let actionPillLabel = '';
 let actionPillSub = '';
 let playerMaxKmh = 0;
 let playerNearMisses = 0;
+let introTimer = 0;
 let finishCinematicTimer = 0;
 let finishData = null;
+let camDriftLag = 0;
+let camShiftKick = 0;
+let prevPlayerGear = 1;
+let apexClipCooldown = 0;
 
 const audio = new TougeAudio();
 
@@ -220,11 +236,12 @@ class TougeTrack {
       this.points = rev;
     }
 
-    // Precompute bounds, segment lengths, and exact slope grades (dy / ds)
+    // Precompute bounds, segment lengths, exact slope grades (dy / ds), and banked corner camber
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     let minY = Infinity, maxY = -Infinity;
     this.segLengths = new Float32Array(n);
     this.grades = new Float32Array(n);
+    this.banks = new Float32Array(n);
     let totalLen = 0;
 
     for (let i = 0; i < n; i++) {
@@ -246,8 +263,30 @@ class TougeTrack {
       if (p.y > maxY) maxY = p.y;
     }
 
+    // Smooth mountain corner super-elevation (up to ~5.4° banked inward into turns; flat across start/finish straight!)
+    for (let i = 0; i < n; i++) {
+      let cSum = 0;
+      const win = 4;
+      for (let k = -win; k <= win; k++) {
+        const idx = this.isLoop ? ((i + k) % n + n) % n : clamp(i + k, 0, n - 1);
+        cSum += this.points[idx].curvature || 0;
+      }
+      const avgC = cSum / (win * 2 + 1);
+      // Keep start/finish straight (first/last 8 segments) level for clean grid launches
+      const distStart = this.isLoop ? Math.min(i, n - i) : i;
+      const straightFade = clamp((distStart - 4) / 8, 0, 1);
+      // curv > 0 = right turn -> outer left (-right) is higher, inner right (+right) is lower => bank < 0
+      this.banks[i] = clamp(-avgC * 4.4, -0.095, 0.095) * straightFade;
+    }
+
     this.totalLength = totalLen || this.points[n - 1].dist || 1;
     this.bounds = { minX, maxX, minZ, maxZ, minY, maxY };
+  }
+
+  getBank(idx) {
+    if (!this.banks) return 0;
+    const i = this.isLoop ? ((idx % this.n) + this.n) % this.n : clamp(idx, 0, this.n - 1);
+    return this.banks[i] || 0;
   }
 
   getPoint(idx) {
@@ -363,15 +402,20 @@ class TougeTrack {
     const prevSeg = Math.hypot(p.x - prevP.x, p.z - prevP.z);
     const nextSeg = Math.hypot(nextP.x - p.x, nextP.z - p.z);
 
-    // Bidirectional C0-continuous elevation interpolation (zero staircase bumps!)
+    // Bidirectional C0-continuous elevation & road banking interpolation (zero staircase bumps!)
     let y = p.y;
+    let bank = this.getBank(bestIdx);
     if (along >= 0 && nextSeg > 1e-4) {
       const frac = clamp(along / nextSeg, 0, 1);
       y = p.y + (nextP.y - p.y) * frac;
+      bank = bank + (this.getBank(bestIdx + 1) - bank) * frac;
     } else if (along < 0 && prevSeg > 1e-4) {
       const frac = clamp(-along / prevSeg, 0, 1);
       y = p.y + (prevP.y - p.y) * frac;
+      bank = bank + (this.getBank(bestIdx - 1) - bank) * frac;
     }
+    // Exact banked tarmac surface height at lateral offset
+    y += clamp(lateral, -this.halfWidth, this.halfWidth) * Math.sin(bank);
 
     // Exact signed road grade (dy/ds: + uphill, - downhill) & smooth slope pitch
     const totalSpan = prevSeg + nextSeg || 1;
@@ -388,6 +432,7 @@ class TougeTrack {
       lateral,
       along,
       y,
+      bank,
       grade,
       sinSlope,
       slopePitch,
@@ -475,25 +520,88 @@ function createAsphaltRoughnessTexture() {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d');
-  // Realistic dry-to-lightly-polished asphalt roughness (0.76..0.94 — zero mirror blobs!)
-  ctx.fillStyle = 'rgb(226,226,226)';
+  // Realistic dry-to-lightly-polished asphalt roughness (polished rubber tracks ~0.58, shoulders ~0.92)
+  ctx.fillStyle = 'rgb(228,228,228)';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle smoother tire-polished grooves along each lane
+  // Realistic smoother tire-polished ruts along both lanes (catches subtle sunlight & headlight sheen!)
   const laneGrad = ctx.createLinearGradient(0, 0, 256, 0);
-  laneGrad.addColorStop(0.0, 'rgba(236,236,236,1)');
-  laneGrad.addColorStop(0.22, 'rgba(196,196,196,1)');
-  laneGrad.addColorStop(0.5, 'rgba(228,228,228,1)');
-  laneGrad.addColorStop(0.78, 'rgba(196,196,196,1)');
-  laneGrad.addColorStop(1.0, 'rgba(236,236,236,1)');
+  laneGrad.addColorStop(0.0, 'rgba(238,238,238,1)');
+  laneGrad.addColorStop(0.16, 'rgba(164,164,164,1)');
+  laneGrad.addColorStop(0.28, 'rgba(182,182,182,1)');
+  laneGrad.addColorStop(0.38, 'rgba(164,164,164,1)');
+  laneGrad.addColorStop(0.50, 'rgba(224,224,224,1)');
+  laneGrad.addColorStop(0.62, 'rgba(164,164,164,1)');
+  laneGrad.addColorStop(0.72, 'rgba(182,182,182,1)');
+  laneGrad.addColorStop(0.84, 'rgba(164,164,164,1)');
+  laneGrad.addColorStop(1.0, 'rgba(238,238,238,1)');
   ctx.fillStyle = laneGrad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Fine stone roughness micro-variation
+  // Fine mineral aggregate roughness micro-variation
   for (let i = 0; i < 4500; i++) {
-    const v = 188 + Math.floor(Math.random() * 58);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    const v = 165 + Math.floor(Math.random() * 72);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.48)`;
     ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// After-rain damp mountain highway roughness map (glossy puddles & wet ruts reflecting sky/lamps, rougher damp shoulders!)
+function createDampAsphaltRoughnessTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgb(148,148,148)';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Glossy wet wheel-track ruts
+  const laneGrad = ctx.createLinearGradient(0, 0, 256, 0);
+  laneGrad.addColorStop(0.0, 'rgba(176,176,176,1)');
+  laneGrad.addColorStop(0.18, 'rgba(68,68,68,1)');
+  laneGrad.addColorStop(0.36, 'rgba(78,78,78,1)');
+  laneGrad.addColorStop(0.50, 'rgba(136,136,136,1)');
+  laneGrad.addColorStop(0.64, 'rgba(78,78,78,1)');
+  laneGrad.addColorStop(0.82, 'rgba(68,68,68,1)');
+  laneGrad.addColorStop(1.0, 'rgba(176,176,176,1)');
+  ctx.fillStyle = laneGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Organic elongated rainwater puddles (low roughness ~0.12-0.22 for authentic NFS wet reflections!)
+  let seed = 48271;
+  const rng = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 24; i++) {
+    const px = 28 + rng() * 200;
+    const py = rng() * 256;
+    const rx = 14 + rng() * 26;
+    const ry = 22 + rng() * 48;
+    const g = ctx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+    g.addColorStop(0.0, 'rgba(28,28,28,0.88)');
+    g.addColorStop(0.55, 'rgba(54,54,54,0.55)');
+    g.addColorStop(1.0, 'rgba(110,110,110,0)');
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(rx, ry), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Subtle wet aggregate micro-sparkle
+  for (let i = 0; i < 3600; i++) {
+    const v = 52 + Math.floor(rng() * 110);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
+    ctx.fillRect(rng() * 256, rng() * 256, 2, 2);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -1408,11 +1516,15 @@ function buildEnvironment(scene, track, renderer) {
 
   const leftRailPts = [];
   const rightRailPts = [];
+  const catEyeCenterPts = [];
+  const catEyeEdgePts = [];
 
   let vAccum = 0;
   for (let i = 0; i <= segCount; i++) {
-    const p = pts[i % n];
+    const idx = i % n;
+    const p = pts[idx];
     const r = track.getRight(p);
+    const bankSin = Math.sin(track.getBank(idx));
     if (i > 0) {
       const prev = pts[(i - 1) % n];
       vAccum += Math.hypot(p.x - prev.x, p.z - prev.z) / 18;
@@ -1422,17 +1534,19 @@ function buildEnvironment(scene, track, renderer) {
     const lz = p.z - r.z * halfW;
     const rx = p.x + r.x * halfW;
     const rz = p.z + r.z * halfW;
+    const ly = p.y - halfW * bankSin;
+    const ry = p.y + halfW * bankSin;
 
-    roadPositions.push(lx, p.y + 0.04, lz);
-    roadPositions.push(rx, p.y + 0.04, rz);
+    roadPositions.push(lx, ly + 0.04, lz);
+    roadPositions.push(rx, ry + 0.04, rz);
     roadUVs.push(0, vAccum, 1, vAccum);
 
-    // Textured terraced mountain embankment skirts connecting road seamlessly into the hillside
+    // Textured terraced mountain embankment skirts connecting banked road seamlessly into the hillside
     const outerL = halfW + 30;
     const outerR = halfW + 30;
-    bankPositions.push(lx, p.y - 0.06, lz);
+    bankPositions.push(lx, ly - 0.06, lz);
     bankPositions.push(p.x - r.x * outerL, p.y - 26.0, p.z - r.z * outerL);
-    bankPositions.push(rx, p.y - 0.06, rz);
+    bankPositions.push(rx, ry - 0.06, rz);
     bankPositions.push(p.x + r.x * outerR, p.y - 26.0, p.z + r.z * outerR);
     bankUVs.push(0, vAccum * 0.28, 1.2, vAccum * 0.28, 0, vAccum * 0.28, 1.2, vAccum * 0.28);
 
@@ -1450,8 +1564,17 @@ function buildEnvironment(scene, track, renderer) {
 
     if (i < n) {
       const railW = halfW + 0.55;
-      leftRailPts.push(new THREE.Vector3(p.x - r.x * railW, p.y + 0.72, p.z - r.z * railW));
-      rightRailPts.push(new THREE.Vector3(p.x + r.x * railW, p.y + 0.72, p.z + r.z * railW));
+      leftRailPts.push(new THREE.Vector3(p.x - r.x * railW, ly + 0.72, p.z - r.z * railW));
+      rightRailPts.push(new THREE.Vector3(p.x + r.x * railW, ry + 0.72, p.z + r.z * railW));
+
+      // Reflective Japanese mountain cat's-eye road studs (amber centerline + crisp white shoulder markers)
+      if (i % 2 === 0) {
+        const yaw = Math.atan2(p.tx, p.tz);
+        catEyeCenterPts.push([p.x, p.y + 0.075, p.z, yaw, -track.getBank(idx)]);
+        const edgeOff = halfW - 0.95;
+        catEyeEdgePts.push([p.x - r.x * edgeOff, p.y - edgeOff * bankSin + 0.075, p.z - r.z * edgeOff, yaw, -track.getBank(idx)]);
+        catEyeEdgePts.push([p.x + r.x * edgeOff, p.y + edgeOff * bankSin + 0.075, p.z + r.z * edgeOff, yaw, -track.getBank(idx)]);
+      }
     }
   }
 
@@ -1461,18 +1584,57 @@ function buildEnvironment(scene, track, renderer) {
   roadGeo.setIndex(roadIndices);
   roadGeo.computeVertexNormals();
 
+  const dryRoughTex = createAsphaltRoughnessTexture();
+  const dampRoughTex = createDampAsphaltRoughnessTexture();
+  let photoDryRoughTex = null;
+
   const roadMat = new THREE.MeshStandardMaterial({
     map: createAsphaltTexture(),
-    roughnessMap: createAsphaltRoughnessTexture(),
+    roughnessMap: dryRoughTex,
     bumpMap: createAsphaltBumpTexture(),
     bumpScale: 0.045,
     roughness: 1.0,
     metalness: 0.04,
-    envMapIntensity: 0.22,
+    envMapIntensity: 0.24,
   });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
   scene.add(roadMesh);
+
+  // Instanced Retro-Reflective Cat's-Eye Road Studs (2 draw calls total, bloom softly at dusk/night!)
+  const catEyeGeo = new THREE.BoxGeometry(0.16, 0.05, 0.22);
+  const catEyeAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xe6b248,
+    emissive: new THREE.Color(0xf4b238),
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
+    metalness: 0.3,
+  });
+  const catEyeWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xdce8f4,
+    emissive: new THREE.Color(0xcce4ff),
+    emissiveIntensity: 0.28,
+    roughness: 0.22,
+    metalness: 0.3,
+  });
+  const catDummy = new THREE.Object3D();
+  const catAmberInst = new THREE.InstancedMesh(catEyeGeo, catEyeAmberMat, catEyeCenterPts.length);
+  catEyeCenterPts.forEach(([x, y, z, yaw, roll], idx) => {
+    catDummy.position.set(x, y, z);
+    catDummy.rotation.set(0, yaw, roll);
+    catDummy.scale.set(1, 1, 1);
+    catDummy.updateMatrix();
+    catAmberInst.setMatrixAt(idx, catDummy.matrix);
+  });
+  const catWhiteInst = new THREE.InstancedMesh(catEyeGeo, catEyeWhiteMat, catEyeEdgePts.length);
+  catEyeEdgePts.forEach(([x, y, z, yaw, roll], idx) => {
+    catDummy.position.set(x, y, z);
+    catDummy.rotation.set(0, yaw, roll);
+    catDummy.scale.set(0.85, 0.9, 0.85);
+    catDummy.updateMatrix();
+    catWhiteInst.setMatrixAt(idx, catDummy.matrix);
+  });
+  scene.add(catAmberInst, catWhiteInst);
 
   const bankTex = terrainTex.clone();
   bankTex.needsUpdate = true;
@@ -1506,7 +1668,7 @@ function buildEnvironment(scene, track, renderer) {
     scene.add(tube);
   }
 
-  // Guardrail Posts, Soft Weathered Curbs, Real Japanese Chevrons, Streetlights, and 3-Tiered Cedar Trees
+  // Guardrail Posts, Soft Weathered Curbs, Real Japanese Chevrons, Streetlights, and PBR Cedar Trees
   const postPositions = [];
   const curbRedMat = new THREE.MeshLambertMaterial({ color: 0x9e5358 });
   const curbWhiteMat = new THREE.MeshLambertMaterial({ color: 0xc2c7cc });
@@ -1517,10 +1679,15 @@ function buildEnvironment(scene, track, renderer) {
   const chevronGeo = new THREE.BoxGeometry(2.0, 1.35, 0.12);
 
   const poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.5, 6);
-  const poleMat = new THREE.MeshLambertMaterial({ color: 0x565e68 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x565e68, roughness: 0.55, metalness: 0.35 });
   const armGeo = new THREE.BoxGeometry(2.1, 0.12, 0.12);
   const lampHeadGeo = new THREE.SphereGeometry(0.32, 8, 8);
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe4b2 });
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0xffe4b2,
+    emissive: new THREE.Color(0xffd28a),
+    emissiveIntensity: 0.2,
+    roughness: 0.2,
+  });
 
   const lampHaloMat = new THREE.SpriteMaterial({
     map: createLampHaloTexture('rgba(255,228,175,0.75)', 'rgba(255,182,95,0.22)'),
@@ -1539,7 +1706,7 @@ function buildEnvironment(scene, track, renderer) {
   const nightLampsGroup = new THREE.Group();
   scene.add(nightLampsGroup);
 
-  // Realistic Japanese Cedar / Alpine Pine Foliage (3 crossed alpha-cutout evergreen cards per tree!)
+  // Fast, lush Japanese Cedar / Alpine Pine Foliage (keeps mobile fill-rate at 60 FPS while reacting to sun & hemisphere light!)
   const treeTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 4.2, 6);
   const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x453528 });
   const pineCardGeo = new THREE.PlaneGeometry(8.4, 11.4);
@@ -1551,12 +1718,15 @@ function buildEnvironment(scene, track, renderer) {
     side: THREE.DoubleSide,
   });
 
-  // Shared weathered Japanese concrete material for Rock-Shed Gallery & Cliff Retaining Walls
+  // Shared weathered PBR Japanese concrete material for Rock-Shed Gallery & Cliff Retaining Walls
   const concreteTex = createConcreteWallTexture();
   concreteTex.repeat.set(1, 1);
-  const concreteMat = new THREE.MeshLambertMaterial({
+  const concreteMat = new THREE.MeshStandardMaterial({
     map: concreteTex,
     color: 0xd4d8dc,
+    roughness: 0.86,
+    metalness: 0.04,
+    envMapIntensity: 0.32,
     side: THREE.DoubleSide,
   });
 
@@ -1590,13 +1760,14 @@ function buildEnvironment(scene, track, renderer) {
   for (let i = 0; i < n; i++) {
     const p = pts[i];
     const r = track.getRight(p);
+    const bankSin = Math.sin(track.getBank(i));
     const heading = Math.atan2(p.tx, p.tz);
     const insideShed = inRockShed(i);
 
     if (i % 2 === 0) {
       const rw = halfW + 0.6;
-      postPositions.push([p.x - r.x * rw, p.y + 0.45, p.z - r.z * rw]);
-      postPositions.push([p.x + r.x * rw, p.y + 0.45, p.z + r.z * rw]);
+      postPositions.push([p.x - r.x * rw, p.y - halfW * bankSin + 0.45, p.z - r.z * rw]);
+      postPositions.push([p.x + r.x * rw, p.y + halfW * bankSin + 0.45, p.z + r.z * rw]);
     }
 
     const absCurv = Math.abs(p.curvature);
@@ -2177,8 +2348,11 @@ function buildEnvironment(scene, track, renderer) {
     roughTex.wrapS = THREE.RepeatWrapping;
     roughTex.wrapT = THREE.RepeatWrapping;
     roughTex.anisotropy = 4;
-    roadMat.roughnessMap = roughTex;
-    roadMat.needsUpdate = true;
+    photoDryRoughTex = roughTex;
+    if (roadSurface === 'dry') {
+      roadMat.roughnessMap = roughTex;
+      roadMat.needsUpdate = true;
+    }
   });
 
   // 2. Real Photoscanned Cliff Rock (Mountain Massif + Roadside Granite Outcrops)
@@ -2270,8 +2444,55 @@ function buildEnvironment(scene, track, renderer) {
   }
   const summitGantry = createGantry(pts[summitIdx], 'SUMMIT RIDGE  •  118M');
 
+  // ---- Dynamic Overhead Car-Paint Reflection Light (glides across hood & roof under streetlamps & tunnel!) ----
+  const carGlideLight = new THREE.PointLight(0xffe0aa, 0, 24, 1.6);
+  scene.add(carGlideLight);
+
+  // ---- Subtle After-Rain Drizzle Streaks (only active in DAMP road mode, 1 draw call!) ----
+  const rainCount = 260;
+  const rainPos = new Float32Array(rainCount * 6);
+  const rainOffsets = new Float32Array(rainCount * 3);
+  for (let i = 0; i < rainCount; i++) {
+    rainOffsets[i * 3] = (Math.random() - 0.5) * 38;
+    rainOffsets[i * 3 + 1] = Math.random() * 18;
+    rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 38;
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+  const rainMat = new THREE.LineBasicMaterial({
+    color: 0xd8e4f2,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.visible = false;
+  scene.add(rainLines);
+
   let baseFogDensity = 0.00062;
   let baseFogColor = new THREE.Color(0xcedae2);
+
+  const applyRoadMaterialState = () => {
+    const isDamp = roadSurface === 'damp';
+    if (isDamp) {
+      roadMat.roughnessMap = dampRoughTex;
+      roadMat.roughness = activeThemeName === 'night' ? 0.62 : activeThemeName === 'sunset' ? 0.68 : 0.72;
+      roadMat.metalness = activeThemeName === 'night' ? 0.12 : 0.08;
+      roadMat.envMapIntensity = activeThemeName === 'night' ? 0.68 : activeThemeName === 'sunset' ? 0.48 : 0.42;
+      // Wet asphalt darkens naturally when soaked — rich dark glossy charcoal with zero whiteout glare!
+      roadMat.color.setHex(activeThemeName === 'night' ? 0x768292 : activeThemeName === 'sunset' ? 0x787e88 : 0x828c98);
+    } else {
+      roadMat.roughnessMap = photoDryRoughTex || dryRoughTex;
+      roadMat.roughness = activeThemeName === 'day' ? 0.90 : activeThemeName === 'sunset' ? 0.86 : 0.82;
+      roadMat.metalness = activeThemeName === 'night' ? 0.05 : 0.03;
+      roadMat.envMapIntensity = activeThemeName === 'day' ? 0.22 : activeThemeName === 'sunset' ? 0.28 : 0.34;
+      roadMat.color.setHex(0xffffff);
+    }
+    roadMat.needsUpdate = true;
+    rainLines.visible = isDamp;
+    rainMat.opacity = activeThemeName === 'day' ? 0.18 : 0.24;
+  };
 
   const applyLoadedHdriToScene = (t) => {
     const entry = hdrCache[t];
@@ -2279,12 +2500,31 @@ function buildEnvironment(scene, track, renderer) {
     scene.environment = entry.env;
     scene.background = entry.bg;
     scene.backgroundBlurriness = 0;
-    scene.backgroundIntensity = t === 'day' ? 0.88 : t === 'sunset' ? 0.84 : 0.78;
+    scene.backgroundIntensity = t === 'day' ? 0.96 : t === 'sunset' ? 0.84 : 0.74;
     skyDome.visible = false;
     sunGroup.visible = false;
     moonGroup.visible = false;
     stars.visible = false;
     return true;
+  };
+
+  // Soft-knee HDR radiance rolloff: preserves rich photographic sky clouds & metallic clearcoat
+  // while taming extreme 100.0+ solar/lunar disc pixels so Selective Bloom NEVER washes out the horizon or wet road!
+  rgbeLoader.setDataType(THREE.FloatType);
+  const tameHdriRadiance = (hdrTex) => {
+    const data = hdrTex && hdrTex.image && hdrTex.image.data;
+    if (!data || !(data instanceof Float32Array)) return;
+    const knee = 1.10;
+    const headroom = 0.72;
+    for (let i = 0; i < data.length; i += 4) {
+      for (let c = 0; c < 3; c++) {
+        const v = data[i + c];
+        if (v > knee) {
+          data[i + c] = knee + Math.tanh((v - knee) * 0.45) * headroom;
+        }
+      }
+    }
+    hdrTex.needsUpdate = true;
   };
 
   const ensureHdriTheme = (t) => {
@@ -2293,6 +2533,7 @@ function buildEnvironment(scene, track, renderer) {
     rgbeLoader.load(
       `./static/assets/hdri/${t}.hdr`,
       (hdrTex) => {
+        tameHdriRadiance(hdrTex);
         hdrTex.mapping = THREE.EquirectangularReflectionMapping;
         const envTex = hdrPmrem.fromEquirectangular(hdrTex).texture;
         hdrCache[t] = { env: envTex, bg: hdrTex };
@@ -2326,30 +2567,29 @@ function buildEnvironment(scene, track, renderer) {
 
       if (t === 'day') {
         baseFogColor.setHex(0xcbd8e0);
-        baseFogDensity = 0.00054;
+        baseFogDensity = 0.00052;
         fallbackBgColor.setHex(0xa8c2d6);
-        hemi.color.setHex(0xdde8f2);
-        hemi.groundColor.setHex(0x606c5c);
-        hemi.intensity = 1.32;
-        keyLight.color.setHex(0xfbf1e2);
-        keyLight.intensity = 1.55;
+        hemi.color.setHex(0xe2edf6);
+        hemi.groundColor.setHex(0x667362);
+        hemi.intensity = 1.42;
+        keyLight.color.setHex(0xfcf3e6);
+        keyLight.intensity = 1.65;
         keyOffset.set(72, 110, 58);
-        rimLight.color.setHex(0xb8d0e4);
-        rimLight.intensity = 0.38;
-        groundMat.color.setHex(0x6b7c62);
-        bankMat.color.setHex(0x707e68);
-        mountainMat.color.setHex(0xd4dad2);
-        distantRangeMat.color.setHex(0x8fa9be);
-        concreteMat.color.setHex(0xc4c8cc);
-        rockMat.color.setHex(0xbec2c4);
-        bushMat.color.setHex(0xc4d0be);
-        treeFoliageMat.color.setHex(0xd2dcd0);
-        lakeMat.color.setHex(0x457492);
-        roadMat.roughness = 0.94;
-        roadMat.metalness = 0.02;
-        roadMat.envMapIntensity = 0.16;
-        roadMat.needsUpdate = true;
+        rimLight.color.setHex(0xbcd4e8);
+        rimLight.intensity = 0.42;
+        groundMat.color.setHex(0x708268);
+        bankMat.color.setHex(0x76846e);
+        mountainMat.color.setHex(0xd8ded6);
+        distantRangeMat.color.setHex(0x95afc4);
+        concreteMat.color.setHex(0xc8ccd0);
+        rockMat.color.setHex(0xc2c6c8);
+        bushMat.color.setHex(0xc8d4c2);
+        treeFoliageMat.color.setHex(0xd6e0d4);
+        lakeMat.color.setHex(0x4a7a98);
         lampMat.color.setHex(0x9ca4ae);
+        lampMat.emissiveIntensity = 0.05;
+        catEyeAmberMat.emissiveIntensity = 0.25;
+        catEyeWhiteMat.emissiveIntensity = 0.18;
         moonGroup.visible = false;
         stars.visible = false;
         cityLights.visible = false;
@@ -2359,19 +2599,20 @@ function buildEnvironment(scene, track, renderer) {
         sunMat.color.setHex(0xfaf2e2);
         sunMesh.position.set(cx + 820, 680, cz + 680);
         sunHalo.position.copy(sunMesh.position);
-        renderer.toneMappingExposure = 0.94;
+        renderer.toneMappingExposure = 1.02;
+        if (bloomPass) bloomPass.strength = 0.12;
       } else if (t === 'sunset') {
         baseFogColor.setHex(0xa6897f);
-        baseFogDensity = 0.00068;
+        baseFogDensity = 0.00066;
         fallbackBgColor.setHex(0x7c686d);
         hemi.color.setHex(0xf0cfb4);
         hemi.groundColor.setHex(0x4b4442);
-        hemi.intensity = 1.18;
+        hemi.intensity = 1.22;
         keyLight.color.setHex(0xf2ba8a);
-        keyLight.intensity = 1.48;
+        keyLight.intensity = 1.50;
         keyOffset.set(95, 46, 76);
         rimLight.color.setHex(0x9aaec8);
-        rimLight.intensity = 0.42;
+        rimLight.intensity = 0.44;
         groundMat.color.setHex(0x5c6256);
         bankMat.color.setHex(0x68655c);
         mountainMat.color.setHex(0xc2b5aa);
@@ -2381,11 +2622,10 @@ function buildEnvironment(scene, track, renderer) {
         bushMat.color.setHex(0x9aa28e);
         treeFoliageMat.color.setHex(0xa6ad9a);
         lakeMat.color.setHex(0x645c60);
-        roadMat.roughness = 0.90;
-        roadMat.metalness = 0.03;
-        roadMat.envMapIntensity = 0.22;
-        roadMat.needsUpdate = true;
         lampMat.color.setHex(0xf4d8a4);
+        lampMat.emissiveIntensity = 1.65;
+        catEyeAmberMat.emissiveIntensity = 1.35;
+        catEyeWhiteMat.emissiveIntensity = 1.15;
         moonGroup.visible = false;
         stars.visible = false;
         cityLights.visible = true;
@@ -2395,33 +2635,33 @@ function buildEnvironment(scene, track, renderer) {
         sunMat.color.setHex(0xf4cc96);
         sunMesh.position.set(cx + 880, 210, cz + 720);
         sunHalo.position.copy(sunMesh.position);
-        renderer.toneMappingExposure = 0.96;
+        renderer.toneMappingExposure = 0.98;
+        if (bloomPass) bloomPass.strength = 0.16;
       } else {
-        baseFogColor.setHex(0x1b2536);
-        baseFogDensity = 0.00090;
-        fallbackBgColor.setHex(0x141d2c);
-        hemi.color.setHex(0x8ea6c8);
-        hemi.groundColor.setHex(0x28323a);
-        hemi.intensity = 1.08;
+        baseFogColor.setHex(0x212d42);
+        baseFogDensity = 0.00088;
+        fallbackBgColor.setHex(0x182234);
+        hemi.color.setHex(0x94accf);
+        hemi.groundColor.setHex(0x2d3842);
+        hemi.intensity = 1.12;
         keyLight.color.setHex(0xcfdcf0);
-        keyLight.intensity = 1.05;
+        keyLight.intensity = 1.08;
         keyOffset.set(55, 88, -62);
         rimLight.color.setHex(0xd6bc9a);
-        rimLight.intensity = 0.36;
-        groundMat.color.setHex(0x31423a);
-        bankMat.color.setHex(0x394640);
-        mountainMat.color.setHex(0x5e6e7a);
-        distantRangeMat.color.setHex(0x2b394d);
-        concreteMat.color.setHex(0x68727e);
-        rockMat.color.setHex(0x626b74);
-        bushMat.color.setHex(0x4a6054);
-        treeFoliageMat.color.setHex(0x5a7064);
-        lakeMat.color.setHex(0x203448);
-        roadMat.roughness = 0.86;
-        roadMat.metalness = 0.05;
-        roadMat.envMapIntensity = 0.28;
-        roadMat.needsUpdate = true;
+        rimLight.intensity = 0.38;
+        groundMat.color.setHex(0x364840);
+        bankMat.color.setHex(0x3f4e48);
+        mountainMat.color.setHex(0x6a7c8a);
+        distantRangeMat.color.setHex(0x35465d);
+        concreteMat.color.setHex(0x6e7884);
+        rockMat.color.setHex(0x68727c);
+        bushMat.color.setHex(0x50685c);
+        treeFoliageMat.color.setHex(0x62786c);
+        lakeMat.color.setHex(0x243a50);
         lampMat.color.setHex(0xf4dfb4);
+        lampMat.emissiveIntensity = 1.85;
+        catEyeAmberMat.emissiveIntensity = 1.65;
+        catEyeWhiteMat.emissiveIntensity = 1.45;
         moonGroup.visible = !hasRealHdri;
         stars.visible = !hasRealHdri;
         cityLights.visible = true;
@@ -2429,15 +2669,72 @@ function buildEnvironment(scene, track, renderer) {
         overlookNightGroup.visible = true;
         sunGroup.visible = false;
         renderer.toneMappingExposure = 1.04;
+        if (bloomPass) bloomPass.strength = 0.22;
       }
 
+      applyRoadMaterialState();
       fog.color.copy(baseFogColor);
       fog.density = baseFogDensity;
+    },
+
+    applySurface(surface) {
+      roadSurface = surface === 'damp' ? 'damp' : 'dry';
+      applyRoadMaterialState();
     },
 
     updateShadowTarget(x, y, z) {
       keyLight.target.position.set(x, y, z);
       keyLight.position.set(x + keyOffset.x, y + keyOffset.y, z + keyOffset.z);
+    },
+
+    // Glides a soft specular PointLight across the player's clearcoat paint under tunnel lamps & streetlights + animates rain!
+    updateDynamicEffects(playerObj, dt) {
+      if (playerObj) {
+        const idx = ((playerObj.trackIndex % n) + n) % n;
+        const inTunnel = inRockShed(idx);
+        const lampsOn = activeThemeName !== 'day';
+        if (inTunnel || lampsOn) {
+          // Periodic overhead spacing (every 3 segments in tunnel, every 8 segments on open road)
+          const period = inTunnel ? 3 : 8;
+          const nearestLampIdx = Math.round(idx / period) * period;
+          const lp = pts[((nearestLampIdx % n) + n) % n];
+          const dx = playerObj.x - lp.x;
+          const dz = playerObj.z - lp.z;
+          const dist2 = dx * dx + dz * dz;
+          const maxR2 = inTunnel ? 180 : 340;
+          const falloff = clamp(1 - dist2 / maxR2, 0, 1);
+          carGlideLight.position.set(lp.x, lp.y + (inTunnel ? 4.6 : 6.4), lp.z);
+          carGlideLight.color.setHex(inTunnel ? 0xffdfb0 : 0xffd699);
+          carGlideLight.intensity = falloff * falloff * (inTunnel ? 24 : activeThemeName === 'night' ? 18 : 11);
+        } else {
+          carGlideLight.intensity = 0;
+        }
+      }
+
+      // Animate subtle after-rain drizzle anchored around the active camera
+      if (rainLines.visible && camera) {
+        const posArr = rainGeo.attributes.position.array;
+        const fallSpd = 21.0;
+        const cxCam = camera.position.x;
+        const cyCam = camera.position.y;
+        const czCam = camera.position.z;
+        for (let i = 0; i < rainCount; i++) {
+          let oy = rainOffsets[i * 3 + 1] - fallSpd * dt;
+          if (oy < -4) oy += 18;
+          rainOffsets[i * 3 + 1] = oy;
+          const rx = cxCam + rainOffsets[i * 3];
+          const ry = cyCam + oy - 2;
+          const rz = czCam + rainOffsets[i * 3 + 2];
+          const base = i * 6;
+          posArr[base] = rx;
+          posArr[base + 1] = ry;
+          posArr[base + 2] = rz;
+          posArr[base + 3] = rx - 0.14;
+          posArr[base + 4] = ry - 0.72;
+          posArr[base + 5] = rz - 0.12;
+        }
+        rainGeo.attributes.position.needsUpdate = true;
+      }
     },
 
     getEnvReverb(trackIndex) {
@@ -2457,7 +2754,7 @@ function buildEnvironment(scene, track, renderer) {
 
     // Gentle mountain summit mist when crossing the 118m ridge (Sector 2)
     updateDeathAreaFog(intensity, dt) {
-      const targetDensity = baseFogDensity + intensity * 0.0028;
+      const targetDensity = baseFogDensity + intensity * 0.0028 + (roadSurface === 'damp' ? 0.00018 : 0);
       fog.density += (targetDensity - fog.density) * (1 - Math.exp(-3.0 * dt));
       const mistCol = skyTheme === 'day' ? 0xd2dce2 : skyTheme === 'sunset' ? 0xa4928c : 0x364352;
       const targetCol = baseFogColor.clone().lerp(new THREE.Color(mistCol), intensity * 0.55);
@@ -2466,13 +2763,13 @@ function buildEnvironment(scene, track, renderer) {
   };
 }
 
-// ---- Realistic Visual FX Pool (Soft Billboard Tire Smoke, Rubber Skid Marks & Impact Sparks) ----
+// ---- AAA Visual FX System (Continuous Ribbon Skid Marks, Taillight-Lit Tire Smoke, Damp Spray & Sparks) ----
 class DriftEffects {
   constructor(scene) {
     this.smokePool = [];
     this.smokeIdx = 0;
     const smokeTex = createSmokeSpriteTexture();
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 160; i++) {
       const mat = new THREE.SpriteMaterial({
         map: smokeTex,
         color: 0xe6e9ee,
@@ -2483,32 +2780,36 @@ class DriftEffects {
       const mesh = new THREE.Sprite(mat);
       mesh.visible = false;
       scene.add(mesh);
-      this.smokePool.push({ mesh, mat, life: 0, maxLife: 0.78, vx: 0, vy: 0, vz: 0 });
+      this.smokePool.push({ mesh, mat, life: 0, maxLife: 0.86, vx: 0, vy: 0, vz: 0, baseOpacity: 0.34, growRate: 2.8 });
     }
 
-    // Skid marks pool (flat dark rubber tire tracks placed flush on road)
-    this.skidPool = [];
+    // Continuous smooth dual-tire rubber skid ribbon ring buffer (1 single draw call for 720 curved segments!)
+    this.maxSkids = 720;
     this.skidIdx = 0;
-    const skidGeo = new THREE.PlaneGeometry(0.30, 1.35);
-    skidGeo.rotateX(-Math.PI / 2);
-    const skidMat = new THREE.MeshBasicMaterial({
-      color: 0x0b0c0e,
+    const vertsPerQuad = 6; // 2 triangles per continuous quad segment
+    this.skidPositions = new Float32Array(this.maxSkids * vertsPerQuad * 3);
+    this.skidColors = new Float32Array(this.maxSkids * vertsPerQuad * 3);
+    this.skidGeo = new THREE.BufferGeometry();
+    this.skidGeo.setAttribute('position', new THREE.BufferAttribute(this.skidPositions, 3));
+    this.skidGeo.setAttribute('color', new THREE.BufferAttribute(this.skidColors, 3));
+    this.skidMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.54,
       depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
     });
-    for (let i = 0; i < 320; i++) {
-      const mesh = new THREE.Mesh(skidGeo, skidMat);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.skidPool.push(mesh);
-    }
+    this.skidMesh = new THREE.Mesh(this.skidGeo, this.skidMat);
+    this.skidMesh.frustumCulled = false;
+    scene.add(this.skidMesh);
 
     // Realistic metallic scrape sparks pool
     this.sparkPool = [];
     this.sparkIdx = 0;
-    const sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.34);
-    for (let i = 0; i < 75; i++) {
+    const sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.36);
+    for (let i = 0; i < 80; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 3 === 0 ? 0xfff2c2 : 0xffa838,
         transparent: true,
@@ -2523,24 +2824,78 @@ class DriftEffects {
     }
   }
 
-  emitSmoke(x, y, z, vx, vz) {
+  emitSmoke(x, y, z, vx, vz, intensity = 0.7, isNightTaillight = false) {
     const p = this.smokePool[this.smokeIdx];
     this.smokeIdx = (this.smokeIdx + 1) % this.smokePool.length;
-    p.mesh.position.set(x + (Math.random() - 0.5) * 0.3, y + 0.32, z + (Math.random() - 0.5) * 0.3);
+    p.mesh.position.set(x + (Math.random() - 0.5) * 0.28, y + 0.30, z + (Math.random() - 0.5) * 0.28);
     p.mesh.scale.set(0.85, 0.85, 1);
     p.mesh.visible = true;
+    p.maxLife = 0.72 + Math.random() * 0.28;
     p.life = p.maxLife;
-    p.vx = vx * 0.12 + (Math.random() - 0.5) * 1.2;
-    p.vy = 1.0 + Math.random() * 0.9;
-    p.vz = vz * 0.12 + (Math.random() - 0.5) * 1.2;
+    // Gentle mountain crosswind carry + upward thermal plume
+    p.vx = vx * 0.14 + (Math.random() - 0.5) * 1.4 + 0.35;
+    p.vy = 0.95 + Math.random() * 0.95;
+    p.vz = vz * 0.14 + (Math.random() - 0.5) * 1.4;
+    p.baseOpacity = clamp(0.20 + intensity * 0.22, 0.18, 0.42);
+    p.growRate = 2.6 + intensity * 0.9;
+    // Subtle warm taillight coral tint on tire smoke at night/dusk!
+    if (isNightTaillight) {
+      p.mat.color.setHex(Math.random() < 0.65 ? 0xdca0a6 : 0xc8ccd6);
+    } else {
+      p.mat.color.setHex(0xe4e8ee);
+    }
   }
 
-  emitSkid(x, y, z, heading) {
-    const m = this.skidPool[this.skidIdx];
-    this.skidIdx = (this.skidIdx + 1) % this.skidPool.length;
-    m.position.set(x, y + 0.065, z);
-    m.rotation.y = heading;
-    m.visible = true;
+  emitSpray(x, y, z, vx, vz, speedNorm = 0.7) {
+    const p = this.smokePool[this.smokeIdx];
+    this.smokeIdx = (this.smokeIdx + 1) % this.smokePool.length;
+    p.mesh.position.set(x + (Math.random() - 0.5) * 0.22, y + 0.24, z + (Math.random() - 0.5) * 0.22);
+    p.mesh.scale.set(0.7, 0.7, 1);
+    p.mesh.visible = true;
+    p.maxLife = 0.36 + Math.random() * 0.14;
+    p.life = p.maxLife;
+    p.vx = vx * 0.24 + (Math.random() - 0.5) * 1.2;
+    p.vy = 0.8 + speedNorm * 1.2;
+    p.vz = vz * 0.24 + (Math.random() - 0.5) * 1.2;
+    p.baseOpacity = clamp(0.14 + speedNorm * 0.16, 0.12, 0.28);
+    p.growRate = 2.2;
+    p.mat.color.setHex(skyTheme === 'night' ? 0x9ab0c8 : 0xdce6f0);
+  }
+
+  // Writes a continuous curved quad connecting previous tire patch (x0,y0,z0) to current (x1,y1,z1)!
+  emitSkidSegment(x0, y0, z0, x1, y1, z1, width = 0.28, intensity = 0.8) {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.08 || len > 5.5) return;
+    const nx = (-dz / len) * (width * 0.5);
+    const nz = (dx / len) * (width * 0.5);
+    const yA = y0 + 0.072;
+    const yB = y1 + 0.072;
+
+    const base = this.skidIdx * 18;
+    this.skidIdx = (this.skidIdx + 1) % this.maxSkids;
+    const pos = this.skidPositions;
+    const col = this.skidColors;
+
+    // Quad vertices: A0, A1, B0,  A1, B1, B0
+    pos[base + 0] = x0 - nx; pos[base + 1] = yA; pos[base + 2] = z0 - nz;
+    pos[base + 3] = x0 + nx; pos[base + 4] = yA; pos[base + 5] = z0 + nz;
+    pos[base + 6] = x1 - nx; pos[base + 7] = yB; pos[base + 8] = z1 - nz;
+
+    pos[base + 9] = x0 + nx; pos[base + 10] = yA; pos[base + 11] = z0 + nz;
+    pos[base + 12] = x1 + nx; pos[base + 13] = yB; pos[base + 14] = z1 + nz;
+    pos[base + 15] = x1 - nx; pos[base + 16] = yB; pos[base + 17] = z1 - nz;
+
+    // Darker rubber tint for deeper slip angles
+    const shade = clamp(0.11 - intensity * 0.06, 0.03, 0.12);
+    for (let k = 0; k < 18; k += 3) {
+      col[base + k] = shade;
+      col[base + k + 1] = shade;
+      col[base + k + 2] = shade + 0.01;
+    }
+    this.skidGeo.attributes.position.needsUpdate = true;
+    this.skidGeo.attributes.color.needsUpdate = true;
   }
 
   emitSparks(x, y, z, baseVx, baseVz, count = 8) {
@@ -2573,9 +2928,9 @@ class DriftEffects {
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
-      const sz = 0.9 + (1 - ratio) * 2.6;
+      const sz = 0.85 + (1 - ratio) * p.growRate;
       p.mesh.scale.set(sz, sz, 1);
-      p.mat.opacity = ratio * 0.34;
+      p.mat.opacity = ratio * p.baseOpacity;
     }
 
     for (const p of this.sparkPool) {
@@ -2594,7 +2949,13 @@ class DriftEffects {
   }
 
   clearSkids() {
-    for (const m of this.skidPool) m.visible = false;
+    this.skidPositions.fill(0);
+    this.skidIdx = 0;
+    this.skidGeo.attributes.position.needsUpdate = true;
+    for (const p of this.smokePool) {
+      p.life = 0;
+      p.mesh.visible = false;
+    }
     for (const p of this.sparkPool) {
       p.life = 0;
       p.mesh.visible = false;
@@ -2682,15 +3043,22 @@ class Racer {
     this.steerAngle = 0;
     this.visualRoll = 0;
     this.visualPitch = 0;
+    this.rollVel = 0;
+    this.pitchVel = 0;
+    this.heaveOffset = 0;
+    this.heaveVel = 0;
     const initClosest = this.track.findClosest(this.x, this.z, startIndex);
+    this.y = initClosest.y;
     this.roadSlopePitch = initClosest.slopePitch || 0;
+    this.roadBank = initClosest.bank || 0;
     this.roadGrade = (initClosest.grade || 0) * 100;
     this.gravForceG = 0;
     this.distToFinish = Math.max(0, this.track.totalLength - (initClosest.distAlong || 0));
 
-    // Telemetry / drift state
+    // Telemetry / drift / craft FX state
     this.speed = 0;
     this.slipAngleDeg = 0;
+    this.signedSlip = 0;
     this.isDrifting = false;
     this.driftCombo = 0;
     this.totalDriftScore = 0;
@@ -2698,7 +3066,13 @@ class Racer {
     this.nos = 50;
     this.nosActive = false;
     this.smokeTimer = 0;
+    this.sprayTimer = 0;
     this.stuckTimer = 0;
+    this.brakeHeat = 0;
+    this.backfireTimer = 0;
+    this.prevThrottle = 0;
+    this.lastSkidL = null;
+    this.lastSkidR = null;
 
     // Stage / Lap progress tracking
     this.trackIndex = startIndex;
@@ -2971,15 +3345,26 @@ class Racer {
         : clamp(Math.max(0.35, absForward / 8), 0, 1);
     const dirSign = forwardVel >= -0.2 ? 1 : -1;
 
-    // Initiate drift with Handbrake (SPACE) OR (player-only) aggressive turn-in while braking at speed
+    // Initiate drift with Handbrake (SPACE) OR (player-only) brake-tap turn-in at speed (Criterion/NFS feel!)
     const wantsDrift =
-      (ctrl.drift && absForward > 13) ||
-      (this.isPlayer && ctrl.brake > 0.3 && Math.abs(ctrl.steer) > 0.6 && absForward > 24);
+      (ctrl.drift && absForward > 12) ||
+      (this.isPlayer && ctrl.brake > 0.25 && Math.abs(ctrl.steer) > 0.5 && absForward > 20) ||
+      (this.isPlayer && this.isDrifting && ctrl.throttle > 0.35 && this.slipAngleDeg > 11 && absForward > 16);
 
-    const baseTurnRate = (wantsDrift ? 2.55 : this.isPlayer ? 1.95 : 2.1) * (this.isPlayer ? carSpec.agilityMult : 1.0);
-    const targetAngVel = ctrl.steer * baseTurnRate * speedSteerScale * dirSign;
+    // Progressive counter-steer stability + throttle-controlled drift arc!
+    const slipDir = Math.sign(lateralVel); // +1 sliding right, -1 sliding left
+    let baseTurnRate = (wantsDrift ? 2.58 : this.isPlayer ? 1.98 : 2.1) * (this.isPlayer ? carSpec.agilityMult : 1.0);
+    if (this.isPlayer && wantsDrift) {
+      // Full throttle sustains & widens the drift smoothly; feathering throttle tightens into the apex!
+      baseTurnRate *= 0.92 + ctrl.throttle * 0.16;
+    }
+    let targetAngVel = ctrl.steer * baseTurnRate * speedSteerScale * dirSign;
+    if (this.isPlayer && this.isDrifting && Math.abs(ctrl.steer) < 0.12 && this.slipAngleDeg > 10) {
+      // Gentle natural self-aligning counter-steer torque when releasing steering so slides exit cleanly
+      targetAngVel += slipDir * clamp(this.slipAngleDeg / 35, 0, 1) * 0.65;
+    }
 
-    const yawSmooth = wantsDrift ? 6.5 : 10.5;
+    const yawSmooth = wantsDrift ? 6.8 : 10.8;
     this.angularVel += (targetAngVel - this.angularVel) * clamp(yawSmooth * dt, 0, 1);
     this.heading = wrapAngle(this.heading + this.angularVel * dt);
 
@@ -2998,12 +3383,12 @@ class Racer {
     // Lateral gravity pulls sideways during steep downhill/uphill hairpin drifts!
     newLateral += gravLateral * 0.52 * dt;
 
-    // Weight transfer from slope + per-car lateral cornering balance
-    const weightGripMult = clamp(1 + sinSlope * 1.15, 0.88, 1.14) * (this.isPlayer ? carSpec.gripMult : 1.0);
+    // Weight transfer from slope + damp-road surface traction + throttle-modulated drift grip!
+    const surfaceGripMult = roadSurface === 'damp' ? 0.84 : 1.0;
+    const weightGripMult = clamp(1 + sinSlope * 1.15, 0.88, 1.14) * (this.isPlayer ? carSpec.gripMult : 1.0) * surfaceGripMult;
+    const driftGripPlayer = wantsDrift ? (1.72 + (1 - ctrl.throttle) * 0.88) : 7.8;
     const baseLateralGrip = this.isPlayer
-      ? wantsDrift
-        ? 1.85
-        : 7.6
+      ? driftGripPlayer
       : wantsDrift
         ? 3.4
         : 8.2;
@@ -3011,7 +3396,7 @@ class Racer {
 
     // Slight drift drag so you control speed through hairpins, while throttle sustains the slide
     if (wantsDrift) {
-      newForward *= Math.exp(-0.22 * dt);
+      newForward *= Math.exp(-(0.18 + (1 - ctrl.throttle) * 0.10) * dt);
     }
 
     // Clamp top speed
@@ -3025,14 +3410,26 @@ class Racer {
     this.z += this.vz * dt;
     this.speed = Math.hypot(this.vx, this.vz);
 
-    // 3. Track Projection, Smooth Elevation & Frame-Rate-Independent Guardrail Containment
+    // 3. Track Projection, Smooth Elevation, Road Camber & Frame-Rate-Independent Guardrail Containment
     const closest = this.track.findClosest(this.x, this.z, this.trackIndex);
     const elevAlpha = 1 - Math.exp(-24 * dt);
     this.y += (closest.y - this.y) * elevAlpha;
     this.roadSlopePitch += ((closest.slopePitch || 0) - this.roadSlopePitch) * (1 - Math.exp(-10 * dt));
+    this.roadBank += ((closest.bank || 0) - this.roadBank) * (1 - Math.exp(-9 * dt));
     this.roadGrade += ((closest.grade || 0) * 100 - this.roadGrade) * (1 - Math.exp(-8 * dt));
     this.gravForceG += ((gravForward / 9.81) - this.gravForceG) * (1 - Math.exp(-8 * dt));
     this.distToFinish = Math.max(0, this.track.totalLength - (closest.distAlong || 0));
+
+    // Curb / Rumble-Strip tactile bump & Apex Clipping Drift Bonus!
+    const absLat = Math.abs(closest.lateral);
+    const onCurb = absLat > this.track.halfWidth - 2.35 && absLat < this.track.halfWidth - 1.35 && this.speed > 12;
+    if (onCurb) {
+      // High-frequency suspension curb ripple
+      this.heaveVel += Math.sin(performance.now() * 0.085) * 0.36 * dt * 60;
+      if (this.isPlayer && !this.finished && typeof audio !== 'undefined' && audio.playCurbRumble) {
+        audio.playCurbRumble(clamp(this.speed / 55, 0.2, 1), soundEnabled);
+      }
+    }
 
     // Prevent cars from reversing behind the open-pass starting gate or driving past the far valley end
     if (!this.track.isLoop) {
@@ -3103,39 +3500,101 @@ class Racer {
       }
     }
 
-    // 4. Slip Angle, Drift Scoring & NFS Visual Effects
+    // 4. Slip Angle, Brake Heat, Exhaust Overrun Pops, Continuous Ribbon Skids, Lit Smoke & Damp Water Spray!
     const slipRad = this.speed > 5 ? Math.atan2(Math.abs(newLateral), Math.max(2, Math.abs(newForward))) : 0;
     this.slipAngleDeg = THREE.MathUtils.radToDeg(slipRad);
+    this.signedSlip = this.speed > 5 ? Math.atan2(newLateral, Math.max(2, Math.abs(newForward))) : 0;
+
+    // Heated Brake Disc simulation: warms fast under hard braking at speed, cools smoothly with airflow!
+    const brakingHard = ctrl.brake > 0.2 && this.speed > 14;
+    if (brakingHard) {
+      this.brakeHeat = clamp(this.brakeHeat + dt * (0.65 + (this.speed / 55) * 0.85), 0, 1);
+    } else {
+      this.brakeHeat = Math.max(0, this.brakeHeat - dt * (0.28 + (this.speed / 90) * 0.25));
+    }
+
+    // Off-throttle high-RPM exhaust overrun crackle & backfire flame pop!
+    if (this.backfireTimer > 0) this.backfireTimer = Math.max(0, this.backfireTimer - dt);
+    if (this.prevThrottle > 0.4 && ctrl.throttle < 0.1 && this.speed > 28) {
+      this.backfireTimer = 0.14;
+      if (this.isPlayer && !this.finished && typeof audio !== 'undefined' && audio.playOverrunPop) {
+        audio.playOverrunPop(clamp(this.speed / 55, 0.4, 1), soundEnabled);
+      }
+    }
+    this.prevThrottle = ctrl.throttle;
 
     const wasDrifting = this.isDrifting;
-    this.isDrifting = this.speed > 14 && (this.slipAngleDeg > 13 || (wantsDrift && this.slipAngleDeg > 8));
+    this.isDrifting = this.speed > 13 && (this.slipAngleDeg > 12 || (wantsDrift && this.slipAngleDeg > 7.5));
+
+    const rearX = this.x - nfx * 1.48;
+    const rearZ = this.z - nfz * 1.48;
+    const leftRearX = rearX - nrx * 0.90;
+    const leftRearZ = rearZ - nrz * 0.90;
+    const rightRearX = rearX + nrx * 0.90;
+    const rightRearZ = rearZ + nrz * 0.90;
+    const bankSinNow = Math.sin(this.roadBank || 0);
+    const leftRearY = this.y - 0.90 * bankSinNow;
+    const rightRearY = this.y + 0.90 * bankSinNow;
 
     if (this.isDrifting) {
+      const driftInt = clamp(this.slipAngleDeg / 38, 0.25, 1.0);
       if (this.isPlayer && !this.finished) {
         this.driftCombo += (this.slipAngleDeg * this.speed * 0.38) * dt;
+
+        // Inside-Apex Clipping Bonus on mountain curves!
+        const curv = closest.point.curvature || 0;
+        const insideSign = Math.sign(curv); // curv>0 right turn -> inside is +lateral
+        if (
+          Math.abs(curv) > 0.008 &&
+          insideSign !== 0 &&
+          closest.lateral * insideSign > this.track.halfWidth - 3.0 &&
+          apexClipCooldown <= 0
+        ) {
+          apexClipCooldown = 3.2;
+          this.driftCombo += 450;
+          this.nos = Math.min(100, this.nos + 10);
+          if (typeof showActionPill === 'function') showActionPill('APEX CLIP', '+450 DRIFT');
+        }
       }
+
+      // Continuous smooth dual-tire ribbon skid marks (connects seamlessly to previous rear wheel positions!)
+      if (this.lastSkidL && this.lastSkidR && effects && effects.emitSkidSegment) {
+        effects.emitSkidSegment(this.lastSkidL.x, this.lastSkidL.y, this.lastSkidL.z, leftRearX, leftRearY, leftRearZ, 0.28, driftInt);
+        effects.emitSkidSegment(this.lastSkidR.x, this.lastSkidR.y, this.lastSkidR.z, rightRearX, rightRearY, rightRearZ, 0.28, driftInt);
+      }
+      this.lastSkidL = { x: leftRearX, y: leftRearY, z: leftRearZ };
+      this.lastSkidR = { x: rightRearX, y: rightRearY, z: rightRearZ };
+
       this.smokeTimer -= dt;
       if (this.smokeTimer <= 0) {
         this.smokeTimer = 0.032;
-        const rearX = this.x - nfx * 1.35;
-        const rearZ = this.z - nfz * 1.35;
-        const leftRearX = rearX - nrx * 0.85;
-        const leftRearZ = rearZ - nrz * 0.85;
-        const rightRearX = rearX + nrx * 0.85;
-        const rightRearZ = rearZ + nrz * 0.85;
+        const nightLit = skyTheme !== 'day';
+        effects.emitSmoke(leftRearX, leftRearY, leftRearZ, this.vx, this.vz, driftInt, nightLit);
+        effects.emitSmoke(rightRearX, rightRearY, rightRearZ, this.vx, this.vz, driftInt, nightLit);
+      }
+    } else {
+      this.lastSkidL = null;
+      this.lastSkidR = null;
+      if (wasDrifting && this.driftCombo > 0) {
+        if (this.driftCombo > 80) {
+          const mult = this.driftCombo > 2600 ? 4 : this.driftCombo > 1400 ? 3 : this.driftCombo > 600 ? 2 : 1;
+          this.totalDriftScore += Math.floor(this.driftCombo * mult);
+          this.driftBoostTimer = this.isPlayer ? 0.78 : 0.45;
+          this.backfireTimer = Math.max(this.backfireTimer, 0.13);
+        }
+        this.driftCombo = 0;
+      }
+    }
 
-        effects.emitSmoke(leftRearX, this.y, leftRearZ, this.vx, this.vz);
-        effects.emitSmoke(rightRearX, this.y, rightRearZ, this.vx, this.vz);
-        effects.emitSkid(leftRearX, this.y, leftRearZ, this.heading);
-        effects.emitSkid(rightRearX, this.y, rightRearZ, this.heading);
+    // Damp After-Rain Tire Water-Spray Mist behind speeding rear wheels!
+    if (roadSurface === 'damp' && this.speed > 16 && effects && effects.emitSpray) {
+      this.sprayTimer -= dt;
+      if (this.sprayTimer <= 0) {
+        this.sprayTimer = this.isPlayer ? 0.035 : 0.085;
+        const spNorm = clamp(this.speed / 58, 0.25, 1.0);
+        effects.emitSpray(leftRearX, leftRearY, leftRearZ, this.vx, this.vz, spNorm);
+        effects.emitSpray(rightRearX, rightRearY, rightRearZ, this.vx, this.vz, spNorm);
       }
-    } else if (wasDrifting && this.driftCombo > 0) {
-      if (this.driftCombo > 80) {
-        const mult = this.driftCombo > 2600 ? 4 : this.driftCombo > 1400 ? 3 : this.driftCombo > 600 ? 2 : 1;
-        this.totalDriftScore += Math.floor(this.driftCombo * mult);
-        this.driftBoostTimer = this.isPlayer ? 0.78 : 0.45;
-      }
-      this.driftCombo = 0;
     }
 
     // 5. Stage / Lap Progress Accounting
@@ -3174,33 +3633,46 @@ class Racer {
 
     this.trackIndex = newIdx;
 
-    // 6. Sync 3D Car Visuals (position, yaw, tucked wheel steering & spin, centered body roll, brake lights, boost flame)
+    // 6. Sync 3D Car Visuals (position, yaw, camber banking, 4-corner spring-damper suspension, heated brakes & backfire!)
     this.steerAngle += (ctrl.steer * 0.24 - this.steerAngle) * clamp(14 * dt, 0, 1);
     this.syncMesh(newLateral, newForward, dt);
   }
 
   syncMesh(lateralVel, forwardVel = 0, dt = 0) {
-    // Plant entire car (chassis + all 4 wheels) flush onto the inclined mountain asphalt!
+    // Plant entire car (chassis + all 4 wheels) flush onto the inclined & banked mountain asphalt!
     this.visual.root.position.set(this.x, this.y + 0.04, this.z);
     this.visual.root.rotation.order = 'YXZ';
     this.visual.root.rotation.y = this.heading;
     this.visual.root.rotation.x = this.roadSlopePitch;
-    this.visual.root.rotation.z = 0;
+    // Bank chassis smoothly with mountain road super-elevation (-bank lifts left side on right turns)
+    this.visual.root.rotation.z = -(this.roadBank || 0);
 
-    // Subtle suspension roll & pitch centered around axle height (y = 0.34) so wheels NEVER poke outside fenders!
-    const targetRoll = clamp(lateralVel * 0.0045 + this.ctrl.steer * 0.018, -0.048, 0.048);
-    const targetPitch = (this.ctrl.brake > 0 ? 0.022 : 0) - (this.ctrl.throttle > 0 || this.nosActive ? 0.018 : 0);
+    // Damped 4-corner spring-mass suspension (nose dive on brake, rear squat on launch/N2O, roll in hairpins, curb heave!)
+    const targetRoll = clamp(lateralVel * 0.0046 + this.ctrl.steer * 0.017, -0.052, 0.052);
+    const targetPitch =
+      (this.ctrl.brake > 0.1 ? 0.028 * this.ctrl.brake : 0) -
+      (this.nosActive ? 0.028 : this.ctrl.throttle > 0.1 ? 0.018 * this.ctrl.throttle : 0);
+
     if (dt > 0) {
-      const suspAlpha = 1 - Math.exp(-10 * dt);
-      this.visualRoll += (targetRoll - this.visualRoll) * suspAlpha;
-      this.visualPitch += (targetPitch - this.visualPitch) * suspAlpha;
+      const kSpring = 115.0;
+      const cDamp = 15.5;
+      this.rollVel += ((targetRoll - this.visualRoll) * kSpring - this.rollVel * cDamp) * dt;
+      this.visualRoll = clamp(this.visualRoll + this.rollVel * dt, -0.06, 0.06);
+
+      this.pitchVel += ((targetPitch - this.visualPitch) * kSpring - this.pitchVel * cDamp) * dt;
+      this.visualPitch = clamp(this.visualPitch + this.pitchVel * dt, -0.045, 0.045);
+
+      this.heaveVel += (-this.heaveOffset * 160.0 - this.heaveVel * 18.0) * dt;
+      this.heaveOffset = clamp(this.heaveOffset + this.heaveVel * dt, -0.045, 0.045);
     } else {
       this.visualRoll = targetRoll;
       this.visualPitch = targetPitch;
+      this.heaveOffset = 0;
     }
     this.visual.tiltGroup.rotation.z = this.visualRoll;
     this.visual.tiltGroup.rotation.x = this.visualPitch;
     this.visual.tiltGroup.position.x = -Math.sin(this.visualRoll) * 0.34;
+    this.visual.tiltGroup.position.y = this.heaveOffset;
 
     for (const pivot of this.visual.frontPivots) {
       pivot.rotation.y = this.steerAngle;
@@ -3219,7 +3691,7 @@ class Racer {
       this.visual.updateLightbar(performance.now() * 0.001);
     }
 
-    // Drift-exit & Nitrous exhaust afterfire cones
+    // Drift-exit & Nitrous blue-white exhaust jets
     if (this.visual.boostFlames) {
       const activeFlame = this.driftBoostTimer > 0 || this.nosActive;
       for (const flame of this.visual.boostFlames) {
@@ -3229,6 +3701,23 @@ class Racer {
           flame.scale.set(this.nosActive ? 1.25 : 1, this.nosActive ? 1.25 : 1, zLen);
         }
       }
+    }
+
+    // Crisp amber-orange downshift / upshift / overrun exhaust backfire pops!
+    if (this.visual.backfireFlames) {
+      const showPop = this.backfireTimer > 0 && !this.nosActive;
+      for (const pop of this.visual.backfireFlames) {
+        pop.visible = showPop;
+        if (showPop) {
+          const sc = 0.75 + Math.random() * 0.85;
+          pop.scale.set(sc * 0.9, sc * 0.9, sc * 1.3);
+        }
+      }
+    }
+
+    // Heated cherry-orange brake rotors inside rims!
+    if (this.visual.setBrakeHeat) {
+      this.visual.setBrakeHeat(this.brakeHeat);
     }
 
     // Taillights brighten smoothly when braking or drifting
@@ -3289,6 +3778,7 @@ class TrafficCar {
     const px = p0.x + (p1.x - p0.x) * alpha;
     const py = p0.y + (p1.y - p0.y) * alpha;
     const pz = p0.z + (p1.z - p0.z) * alpha;
+    const bank = this.track.getBank(i0) + (this.track.getBank(i1) - this.track.getBank(i0)) * alpha;
 
     let tx = p0.tx + (p1.tx - p0.tx) * alpha;
     let tz = p0.tz + (p1.tz - p0.tz) * alpha;
@@ -3302,7 +3792,7 @@ class TrafficCar {
     const lat = clamp(this.laneOffset + naturalWander + this.bumpLat, -(this.track.halfWidth - 1.75), this.track.halfWidth - 1.75);
 
     this.x = px + rx * lat;
-    this.y = py;
+    this.y = py + lat * Math.sin(bank);
     this.z = pz + rz * lat;
     this.trackIndex = i0;
 
@@ -3312,7 +3802,7 @@ class TrafficCar {
     this.vx = dirTx * this.speed;
     this.vz = dirTz * this.speed;
 
-    // Exact mountain road slope along the car's travel direction
+    // Exact mountain road slope & banking along the car's travel direction
     const segHoriz = Math.hypot(p1.x - p0.x, p1.z - p0.z) || 1;
     const rawSlopePitch = -Math.atan2((p1.y - p0.y) * this.direction, segHoriz);
 
@@ -3320,7 +3810,7 @@ class TrafficCar {
     this.visual.root.rotation.order = 'YXZ';
     this.visual.root.rotation.y = this.heading;
     this.visual.root.rotation.x = rawSlopePitch;
-    this.visual.root.rotation.z = 0;
+    this.visual.root.rotation.z = -bank * this.direction;
 
     if (dt > 0 && this.visual.wheelSpins) {
       const spinDelta = (this.speed / 0.32) * dt;
@@ -3548,6 +4038,8 @@ function setupInput() {
       if (BTN_CAM) BTN_CAM.textContent = CAMERA_LABELS[cameraMode];
     } else if (e.code === 'KeyT') {
       cycleSkyTheme();
+    } else if (e.code === 'KeyG') {
+      setRoadSurface(roadSurface === 'dry' ? 'damp' : 'dry');
     } else if (e.code === 'KeyR' && raceState === 'racing') {
       resetPlayerToTrack();
     } else if (e.code === 'KeyM') {
@@ -3683,6 +4175,11 @@ function setupInput() {
   }
   if (BTN_THEME_NIGHT) {
     BTN_THEME_NIGHT.addEventListener('click', () => setSkyTheme('night'));
+  }
+  if (BTN_SURFACE) {
+    BTN_SURFACE.addEventListener('click', () => {
+      setRoadSurface(roadSurface === 'dry' ? 'damp' : 'dry');
+    });
   }
   if (BTN_PURSUIT) {
     BTN_PURSUIT.addEventListener('click', () => {
@@ -3885,6 +4382,19 @@ function cycleSkyTheme() {
   setSkyTheme(next);
 }
 
+function setRoadSurface(surface) {
+  roadSurface = surface === 'damp' ? 'damp' : 'dry';
+  const isDamp = roadSurface === 'damp';
+  if (BTN_SURFACE) {
+    BTN_SURFACE.classList.toggle('active', isDamp);
+    BTN_SURFACE.textContent = isDamp ? 'DAMP' : 'DRY';
+    BTN_SURFACE.setAttribute('aria-pressed', String(isDamp));
+  }
+  if (envCtrl && envCtrl.applySurface) {
+    envCtrl.applySurface(roadSurface);
+  }
+}
+
 function selectCar(carId) {
   const spec = CAR_ROSTER[carId] || CAR_ROSTER.f458_red;
   selectedCarId = spec.id;
@@ -3932,8 +4442,10 @@ function selectCar(carId) {
 
 function returnToMainMenu() {
   raceState = 'menu';
+  introTimer = 0;
   finishCinematicTimer = 0;
   finishData = null;
+  if (INTRO_COUNTDOWN) INTRO_COUNTDOWN.classList.add('hidden');
   if (FINISH_BANNER) FINISH_BANNER.classList.add('hidden');
   if (FINISH_DASHBOARD) FINISH_DASHBOARD.classList.add('hidden');
   if (FINISH_SUMMARY) FINISH_SUMMARY.classList.add('hidden');
@@ -3990,11 +4502,18 @@ function startRace() {
   effects.clearSkids();
   raceTime = 0;
   actionPillTimer = 0;
+  apexClipCooldown = 0;
   playerMaxKmh = 0;
   playerNearMisses = 0;
+  camDriftLag = 0;
+  camShiftKick = 0;
+  prevPlayerGear = 1;
   finishCinematicTimer = 0;
   finishData = null;
-  raceState = 'racing';
+
+  // Launch into a 2.4-second NFS Rolling Start cinematic intro before handing live control!
+  introTimer = 2.4;
+  raceState = 'intro';
 
   // Ensure racers match the selected car & live driver name, and spawn fresh randomized street traffic every race!
   spawnRacersForCar(selectedCarId);
@@ -4010,22 +4529,42 @@ function startRace() {
     if (racers[idx + 1]) racers[idx + 1].reset(cfg.startIndex, cfg.laneOffset);
   });
 
+  // Give the entire grid a clean rolling start momentum (~72 km/h) so the camera swoops over moving supercars!
+  for (const car of racers) {
+    const rollSpd = 18.0;
+    car.vx = Math.sin(car.heading) * rollSpd;
+    car.vz = Math.cos(car.heading) * rollSpd;
+    car.speed = rollSpd;
+  }
+
   if (envCtrl) {
     envCtrl.applyTheme(skyTheme);
+    envCtrl.applySurface(roadSurface);
     envCtrl.updateBanners();
   }
 
-  // Snap camera right behind the player car
+  // Position intro camera at dramatic low front-3/4 angle to swoop seamlessly behind the tailpipes!
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
-  camPos.set(player.x - fx * 7.4, player.y + 2.85, player.z - fz * 7.4);
-  camLook.set(player.x + fx * 15, player.y + 1.1, player.z + fz * 15);
+  const rx = -fz;
+  const rz = fx;
+  camPos.set(player.x + fx * 6.5 - rx * 4.5, player.y + 1.65, player.z + fz * 6.5 - rz * 4.5);
+  camLook.set(player.x + fx * 2.0, player.y + 0.95, player.z + fz * 2.0);
 
   if (FINISH_BANNER) FINISH_BANNER.classList.add('hidden');
   if (FINISH_DASHBOARD) FINISH_DASHBOARD.classList.add('hidden');
+  if (INTRO_SUB) {
+    const spec = CAR_ROSTER[selectedCarId] || CAR_ROSTER.f458_red;
+    INTRO_SUB.textContent = `${spec.label.toUpperCase()} • ${roadSurface === 'damp' ? 'DAMP PASS' : 'AKINA PASS'}`;
+  }
+  if (INTRO_NUM) {
+    INTRO_NUM.textContent = '3';
+    INTRO_NUM.classList.remove('go');
+  }
+  if (INTRO_COUNTDOWN) INTRO_COUNTDOWN.classList.remove('hidden');
   OVERLAY.classList.add('hidden');
   FINISH_SUMMARY.classList.add('hidden');
-  HUD.classList.remove('hidden');
+  HUD.classList.add('hidden');
 }
 
 // Exact 2D Oriented Bounding Box (OBB) SAT test between two cars
@@ -4504,6 +5043,39 @@ function updateCamera(dt) {
     player.visual.root.visible = !isCockpit;
   }
 
+  if (raceState === 'intro') {
+    // 2.4-second NFS Rolling Start swoop: glides smoothly from low front-3/4 around behind the tailpipes!
+    const tNorm = clamp(1 - introTimer / 2.4, 0, 1);
+    const ease = tNorm * tNorm * (3 - 2 * tNorm); // smoothstep
+    const angleOff = (1 - ease) * 2.25; // sweeps from +129° front-side smoothly to 0° directly behind!
+    const sweepHeading = player.heading + Math.PI + angleOff;
+    const dist = 7.4 - ease * 0.45;
+    const h = 1.65 + ease * 1.00;
+    const targetX = player.x + Math.sin(sweepHeading) * dist;
+    const targetY = player.y + h;
+    const targetZ = player.z + Math.cos(sweepHeading) * dist;
+    const follow = 1 - Math.exp(-8.5 * dt);
+    camPos.x += (targetX - camPos.x) * follow;
+    camPos.y += (targetY - camPos.y) * follow;
+    camPos.z += (targetZ - camPos.z) * follow;
+
+    const fxI = Math.sin(player.heading);
+    const fzI = Math.cos(player.heading);
+    const lookX = player.x + fxI * (1.8 + ease * 13.2);
+    const lookY = player.y + 0.92 + ease * 0.16;
+    const lookZ = player.z + fzI * (1.8 + ease * 13.2);
+    camLook.x += (lookX - camLook.x) * follow;
+    camLook.y += (lookY - camLook.y) * follow;
+    camLook.z += (lookZ - camLook.z) * follow;
+
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    const introFov = 50 + ease * 7.5;
+    camera.fov += (introFov - camera.fov) * (1 - Math.exp(-6 * dt));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
   if (raceState === 'finishing') {
     // Cinematic NFS-style finish-line sweep: glides smoothly from rear-3/4 to a heroic low side-front angle
     // while watching the player's car blast past the finish line on autopilot!
@@ -4541,7 +5113,7 @@ function updateCamera(dt) {
     return;
   }
 
-  // Decay collision camera shake smoothly + subtle high-speed tarmac micro-vibration
+  // Decay collision camera shake & gear-shift punch smoothly + subtle high-speed tarmac micro-vibration
   let shakeX = 0;
   let shakeY = 0;
   if (cameraShake > 0.005) {
@@ -4551,12 +5123,19 @@ function updateCamera(dt) {
   } else {
     cameraShake = 0;
   }
+  if (camShiftKick > 0.002) {
+    camShiftKick *= Math.exp(-11 * dt);
+  } else {
+    camShiftKick = 0;
+  }
 
   const speedVib = clamp((player.speed - 22) / 55, 0, 1) * 0.009;
   const vibY = Math.sin(performance.now() * 0.055) * speedVib;
 
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
+  const rx = -fz;
+  const rz = fx;
   const slopeSin = Math.sin(-player.roadSlopePitch || 0); // <0 downhill, >0 uphill
 
   // 1. Project Motor Racing Interactive 3D Driver Cockpit Camera!
@@ -4570,7 +5149,7 @@ function updateCamera(dt) {
     rig.root.rotation.set(
       (player.roadSlopePitch || 0) + (player.visualPitch || 0) * 0.65,
       player.heading,
-      (player.visualRoll || 0) * 0.55
+      -(player.roadBank || 0) + (player.visualRoll || 0) * 0.55
     );
     rig.wheelPivot.rotation.z = -cockpitSteerSmooth * 2.05;
     const activeSpec = CAR_ROSTER[selectedCarId] || CAR_ROSTER.ae86;
@@ -4607,26 +5186,35 @@ function updateCamera(dt) {
     return;
   }
 
-  // 0: Chase Cam & 3: Wide Drift Cam — blend heading & velocity direction for smooth drift swing
+  // 0: AAA NFS Drift Chase Cam & 3: Wide Drift Cam
+  // Spring-damped lateral drift swing showcases rear-3/4 silhouette during slides & looks smoothly into corner exit!
   let dirX = fx;
   let dirZ = fz;
   if (player.speed > 8) {
     const vNormX = player.vx / player.speed;
     const vNormZ = player.vz / player.speed;
-    dirX = fx * 0.58 + vNormX * 0.42;
-    dirZ = fz * 0.58 + vNormZ * 0.42;
+    const velWeight = player.isDrifting ? 0.56 : 0.40;
+    dirX = fx * (1 - velWeight) + vNormX * velWeight;
+    dirZ = fz * (1 - velWeight) + vNormZ * velWeight;
     const len = Math.hypot(dirX, dirZ) || 1;
     dirX /= len;
     dirZ /= len;
   }
 
-  const isWide = cameraMode === 3;
-  const distBack = (isWide ? 11.4 : 6.95) + (player.nosActive ? 0.65 : 0);
-  const height = isWide ? 4.4 : 2.65;
+  const targetDriftLag = player.isDrifting
+    ? clamp((player.signedSlip || 0) * 2.1, -1.35, 1.35)
+    : clamp((player.ctrl ? -player.ctrl.steer : 0) * 0.38, -0.45, 0.45);
+  camDriftLag += (targetDriftLag - camDriftLag) * (1 - Math.exp(-5.2 * dt));
 
-  const targetCamX = player.x - dirX * distBack;
+  const isWide = cameraMode === 3;
+  const speedRatio = clamp(player.speed / 65, 0, 1);
+  // Subtle camera height drop & slight pullback at 200+ km/h + gear-shift micro-impulse!
+  const distBack = (isWide ? 11.4 : 6.85) + (player.nosActive ? 0.72 : 0) + camShiftKick * 0.55;
+  const height = (isWide ? 4.35 : 2.62) - speedRatio * 0.22;
+
+  const targetCamX = player.x - dirX * distBack + rx * camDriftLag * 0.85;
   const targetCamY = player.y + height - slopeSin * distBack * 0.55;
-  const targetCamZ = player.z - dirZ * distBack;
+  const targetCamZ = player.z - dirZ * distBack + rz * camDriftLag * 0.85;
 
   const followXZ = 1 - Math.exp(-10.5 * dt);
   const followY = 1 - Math.exp(-8.5 * dt);
@@ -4634,11 +5222,13 @@ function updateCamera(dt) {
   camPos.y += (targetCamY - camPos.y) * followY;
   camPos.z += (targetCamZ - camPos.z) * followXZ;
 
-  const lookTargetX = player.x + dirX * 15;
-  const lookTargetY = player.y + 1.08 + slopeSin * 11;
-  const lookTargetZ = player.z + dirZ * 15;
+  // Look slightly ahead into the corner exit during deep drifts
+  const apexLookLat = (player.ctrl ? -player.ctrl.steer : 0) * 1.45 - camDriftLag * 0.65;
+  const lookTargetX = player.x + dirX * 15.5 + rx * apexLookLat;
+  const lookTargetY = player.y + 1.06 + slopeSin * 11;
+  const lookTargetZ = player.z + dirZ * 15.5 + rz * apexLookLat;
 
-  const lookAlpha = 1 - Math.exp(-14.5 * dt);
+  const lookAlpha = 1 - Math.exp(-14.0 * dt);
   camLook.x += (lookTargetX - camLook.x) * lookAlpha;
   camLook.y += (lookTargetY - camLook.y) * (1 - Math.exp(-10 * dt));
   camLook.z += (lookTargetZ - camLook.z) * lookAlpha;
@@ -4646,9 +5236,13 @@ function updateCamera(dt) {
   camera.position.set(camPos.x + shakeX, camPos.y + vibY + shakeY, camPos.z);
   camera.lookAt(camLook);
 
-  // Tighter cinematic 56-deg motorsport FOV so the car fills the frame boldly while keeping rear tires & exhausts cleanly in view on mobile
-  const targetFov = (isWide ? 62 : 56) + clamp((player.speed / 60) * 11, 0, 11) + (player.nosActive ? 8 : 0);
-  camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
+  // Tighter cinematic motorsport FOV + speed expansion + N2O surge + shift kick
+  const targetFov =
+    (isWide ? 62 : 56) +
+    clamp((player.speed / 60) * 11.5, 0, 11.5) +
+    (player.nosActive ? 8.5 : 0) +
+    camShiftKick * 2.2;
+  camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.5 * dt));
   camera.updateProjectionMatrix();
 }
 
@@ -5049,26 +5643,35 @@ function showActionPill(label, bonus, duration = 1.5, priority = false) {
   actionPillTimer = Math.max(actionPillTimer, duration);
 }
 
-// Core NFS: Hot Pursuit gameplay loop — Near-Miss (+N2O + Doppler whoosh), Oncoming Lane, Slipstream & SCPD Siren!
+// Core NFS gameplay loop — Near-Miss (+N2O + Stereo Doppler whoosh), Oncoming Lane, Slipstream & SCPD Siren!
 function updateHotPursuitMechanics(dt) {
   if (!player || !track) return;
   if (actionPillTimer > 0) {
     actionPillTimer = Math.max(0, actionPillTimer - dt);
   }
+  if (apexClipCooldown > 0) {
+    apexClipCooldown = Math.max(0, apexClipCooldown - dt);
+  }
 
-  // 1. High-Speed Traffic Near-Miss (+14% N2O + Doppler pass-by air whoosh!)
+  // 1. High-Speed Traffic Near-Miss (+14% N2O + Stereo-Panned Doppler pass-by air whoosh!)
   if (player.speed > 26) {
+    const pRx = -Math.cos(player.heading);
+    const pRz = Math.sin(player.heading);
     for (const tCar of trafficCars) {
       if (tCar.nearMissCooldown > 0 || tCar.bumpTimer > 0.8) continue;
-      const dist = Math.hypot(tCar.x - player.x, tCar.z - player.z);
+      const dx = tCar.x - player.x;
+      const dz = tCar.z - player.z;
+      const dist = Math.hypot(dx, dz);
       if (dist > 2.3 && dist < 5.0) {
         tCar.nearMissCooldown = 2.6;
         playerNearMisses += 1;
         player.nos = Math.min(100, player.nos + 14);
         player.totalDriftScore += 250;
         const relSpd = Math.hypot(player.vx - tCar.vx, player.vz - tCar.vz);
+        // Compute stereo ear pan (-1 left, +1 right) relative to player's facing direction
+        const sideDot = (dx * pRx + dz * pRz) / Math.max(dist, 0.5);
         if (audio.playTrafficWhoosh) {
-          audio.playTrafficWhoosh(relSpd, soundEnabled);
+          audio.playTrafficWhoosh(relSpd, soundEnabled, clamp(sideDot * 0.9, -0.85, 0.85));
         }
         showActionPill('NEAR MISS', '+14% N2O', 1.65, true);
       }
@@ -5118,11 +5721,62 @@ function updateHotPursuitMechanics(dt) {
 
 function animate(timestamp) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000 || 0.016);
+  const rawDt = (timestamp - lastTimestamp) / 1000 || 0.016;
+  const dt = Math.min(0.05, Math.max(0.001, rawDt));
+  const wallDt = Math.min(0.6, Math.max(0.001, rawDt));
   lastTimestamp = timestamp;
   const pTrackIdx = player ? player.trackIndex : -1;
+  const isDamp = roadSurface === 'damp';
 
-  if (raceState === 'racing') {
+  if (raceState === 'intro') {
+    // 2.4-second Rolling Start Cinematic: entire supercar grid rolls smoothly onto the mountain pass!
+    introTimer -= wallDt;
+    const cruiseInput = { throttle: 0.42, brake: 0, steer: 0, drift: false, nos: false };
+    for (const tCar of trafficCars) {
+      tCar.update(dt, trafficCars, pTrackIdx);
+    }
+    for (const car of racers) {
+      // Gently steer player straight down the launch corridor while rivals cruise alongside
+      if (car.isPlayer) {
+        const cl = track.findClosest(car.x, car.z, car.trackIndex);
+        const targetH = Math.atan2(cl.point.tx, cl.point.tz);
+        const hErr = wrapAngle(targetH - car.heading);
+        cruiseInput.steer = clamp(hErr * 2.4, -0.45, 0.45);
+        cruiseInput.throttle = car.speed < 21 ? 0.55 : 0.25;
+      }
+      car.update(dt, cruiseInput, effects, 0, player.totalProgress, racers, trafficCars);
+    }
+    resolveCarCollisions();
+    effects.update(dt);
+
+    if (INTRO_NUM) {
+      if (introTimer > 1.65) {
+        INTRO_NUM.textContent = '3';
+        INTRO_NUM.classList.remove('go');
+      } else if (introTimer > 0.95) {
+        INTRO_NUM.textContent = '2';
+        INTRO_NUM.classList.remove('go');
+      } else if (introTimer > 0.28) {
+        INTRO_NUM.textContent = '1';
+        INTRO_NUM.classList.remove('go');
+      } else {
+        INTRO_NUM.textContent = 'GO!';
+        INTRO_NUM.classList.add('go');
+      }
+    }
+
+    const { gear, rpmNorm } = computeGearRpm(player.speed);
+    const speedNorm = clamp(player.speed / 60, 0, 1.0);
+    audio.update(clamp(rpmNorm + 0.14, 0, 0.95), gear, speedNorm, true, 0, false, true, soundEnabled, 0.12, false, isDamp);
+
+    if (introTimer <= 0) {
+      raceState = 'racing';
+      if (INTRO_COUNTDOWN) INTRO_COUNTDOWN.classList.add('hidden');
+      if (HUD) HUD.classList.remove('hidden');
+      player.backfireTimer = 0.16;
+      camShiftKick = 0.35;
+    }
+  } else if (raceState === 'racing') {
     raceTime += dt;
     const playerInput = {
       throttle: keys.throttle ? 1 : 0,
@@ -5150,6 +5804,16 @@ function animate(timestamp) {
     }
 
     const { gear, rpmNorm } = computeGearRpm(player.speed);
+    // Sync gear shifts to physical rear squat, camera kick, and crisp exhaust backfire flame pop!
+    if (gear !== prevPlayerGear && player.speed > 12) {
+      player.backfireTimer = 0.13;
+      if (gear > prevPlayerGear) {
+        camShiftKick = 0.28;
+        player.pitchVel -= 0.16;
+      }
+      prevPlayerGear = gear;
+    }
+
     const speedNorm = clamp(player.speed / 60, 0, 1.25);
     const driftIntensity = player.isDrifting ? clamp(player.slipAngleDeg / 40, 0.25, 1) : 0;
     const boostActive = player.nosActive || player.driftBoostTimer > 0;
@@ -5164,11 +5828,12 @@ function animate(timestamp) {
       true,
       soundEnabled,
       envReverb,
-      cameraMode === 1
+      cameraMode === 1,
+      isDamp
     );
   } else if (raceState === 'finishing') {
     // Cinematic finish-line crossing: keep player on smooth autopilot blasting past the line & rivals streaking behind!
-    finishCinematicTimer -= dt;
+    finishCinematicTimer -= wallDt;
     const dummyInput = { throttle: 0, brake: 0, steer: 0, drift: false, nos: false };
     for (const tCar of trafficCars) {
       tCar.update(dt, trafficCars, pTrackIdx);
@@ -5183,7 +5848,7 @@ function animate(timestamp) {
     const { gear, rpmNorm } = computeGearRpm(player.speed);
     const speedNorm = clamp(player.speed / 60, 0, 1.15);
     if (audio.updateSiren) audio.updateSiren(0, false);
-    audio.update(rpmNorm * 0.78, gear, speedNorm, false, 0, false, true, soundEnabled, 0.14, false);
+    audio.update(rpmNorm * 0.78, gear, speedNorm, false, 0, false, true, soundEnabled, 0.14, false, isDamp);
 
     if (finishCinematicTimer <= 0) {
       showFinishDashboard();
@@ -5205,16 +5870,25 @@ function animate(timestamp) {
     if (audio.updateSiren) {
       audio.updateSiren(0, false);
     }
-    audio.update(0, 1, 0, false, 0, false, false, soundEnabled, 0.08, false);
+    audio.update(0, 1, 0, false, 0, false, false, soundEnabled, 0.08, false, false);
   }
 
-  // Keep real-time soft sun/moon shadow frustum centered around the player car!
+  // Keep real-time soft sun/moon shadow frustum centered around the player car + dynamic paint light-glide & rain!
   if (envCtrl && envCtrl.updateShadowTarget && player) {
     envCtrl.updateShadowTarget(player.x, player.y, player.z);
   }
 
   updateCamera(dt);
-  renderer.render(scene, camera);
+
+  if (envCtrl && envCtrl.updateDynamicEffects) {
+    envCtrl.updateDynamicEffects(player, dt);
+  }
+
+  if (composer) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 async function init() {
@@ -5247,7 +5921,7 @@ async function init() {
   }
   track = new TougeTrack(trackData);
 
-  // Setup Three.js Renderer (ACES Filmic tone mapping + soft real-time directional shadows)
+  // Setup Three.js Renderer (ACES Filmic tone mapping + soft real-time shadows + Selective HDR Bloom EffectComposer!)
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 2800);
 
@@ -5261,23 +5935,69 @@ async function init() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   CONTAINER.appendChild(renderer.domElement);
 
+  // Build Mobile-Optimized Selective HDR Bloom Pipeline (half-res bloom = 4x faster & silky smooth optical halo!)
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(gpuStr);
+    const isMobileScreen = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const composerDpr = Math.min(window.devicePixelRatio, isMobileScreen ? 1.5 : 1.75);
+
+    const rt = new THREE.WebGLRenderTarget(
+      Math.floor(window.innerWidth * composerDpr),
+      Math.floor(window.innerHeight * composerDpr),
+      {
+        type: THREE.HalfFloatType,
+        samples: renderer.capabilities.isWebGL2 && !isSoftwareGpu && !isMobileScreen ? 2 : 0,
+      }
+    );
+    composer = new EffectComposer(renderer, rt);
+    composer.setPixelRatio(composerDpr);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomW = Math.min(480, Math.max(200, Math.floor(window.innerWidth * 0.45)));
+    const bloomH = Math.min(270, Math.max(120, Math.floor(window.innerHeight * 0.45)));
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(bloomW, bloomH),
+      0.12, // gentle strength (auto-tuned per Day / Sunset / Night!)
+      0.38, // smooth optical halo radius
+      1.38  // strict HDR threshold: only headlights, lamps, cat's-eyes, rotors & flames bloom!
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+  } catch (err) {
+    console.warn('EffectComposer init failed, falling back to direct renderer:', err);
+    composer = null;
+    bloomPass = null;
+  }
+
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    if (composer) {
+      composer.setSize(window.innerWidth, window.innerHeight);
+      if (bloomPass) {
+        const bw = Math.min(480, Math.max(200, Math.floor(window.innerWidth * 0.45)));
+        const bh = Math.min(270, Math.max(120, Math.floor(window.innerHeight * 0.45)));
+        bloomPass.setSize(bw, bh);
+      }
+    }
     resizeSpeedCanvas();
   });
 
-  // Preload Draco-compressed high-poly GLB supercar model before spawning the showcase grid!
+  // Preload Draco-compressed high-poly GLB supercar models before spawning the showcase grid!
   await preloadCarAssets();
 
   envCtrl = buildEnvironment(scene, track, renderer);
   effects = new DriftEffects(scene);
 
-  // Start in soft Daytime Akina Pursuit showcase with real GLB 458 Italia GT, SCPD Interceptor & live traffic
+  // Start in soft Daytime Akina Pursuit showcase with real GLB 458 Italia GT, Concept GT rivals & live traffic
   spawnTraffic();
   selectCar('f458_red');
   setSkyTheme('day');
+  setRoadSurface('dry');
 
   lastTimestamp = performance.now();
   requestAnimationFrame(animate);

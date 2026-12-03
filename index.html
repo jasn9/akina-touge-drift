@@ -157,6 +157,12 @@
     </div>
   </div>
 
+  <!-- Cinematic Rolling Start Intro Countdown (shown during 2.4s rolling start swoop) -->
+  <div id="intro-countdown" class="intro-countdown hidden" aria-live="polite">
+    <div id="intro-sub" class="intro-sub">ROLLING START • AKINA PASS</div>
+    <div id="intro-num" class="intro-num">3</div>
+  </div>
+
   <!-- Cinematic Finish Line Crossing Banner (shown while car blasts past finish line) -->
   <div id="finish-banner" class="finish-banner hidden" aria-live="polite">
     <div id="finish-banner-tag" class="finish-banner-tag">FINISH</div>
@@ -292,7 +298,7 @@
         </button>
       </div>
 
-      <!-- Time of Day + Police Pursuit Toggle -->
+      <!-- Time of Day + Road Surface + Police Pursuit Toggle -->
       <div class="selector-row-split">
         <div class="selector-col">
           <div class="selector-label">TIME OF DAY</div>
@@ -301,6 +307,10 @@
             <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Dusk</button>
             <button type="button" id="btn-theme-night" class="theme-btn" data-theme="night">Night</button>
           </div>
+        </div>
+        <div class="selector-col-narrow">
+          <div class="selector-label">ROAD</div>
+          <button type="button" id="btn-surface-toggle" class="theme-btn surface-btn" aria-pressed="false">DRY</button>
         </div>
         <div class="selector-col-narrow">
           <div class="selector-label">POLICE</div>
@@ -318,7 +328,7 @@
         <div><kbd>A</kbd>/<kbd>D</kbd> Steer</div>
         <div><kbd>SPACE</kbd> Drift</div>
         <div><kbd>N</kbd> Nitrous</div>
-        <div><kbd>C</kbd> Camera</div>
+        <div><kbd>C</kbd> Cam • <kbd>G</kbd> Wet/Dry</div>
         <div><kbd>T</kbd> Time • <kbd>M</kbd> Audio</div>
       </div>
       <div class="mobile-controls-hint">

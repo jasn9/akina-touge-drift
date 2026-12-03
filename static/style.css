@@ -192,6 +192,16 @@ body {
   box-shadow: var(--soft-shadow);
 }
 
+@media (max-width: 1024px) {
+  .drift-banner {
+    top: 52px;
+    padding: 5px 13px;
+  }
+  .action-pill {
+    top: 92px;
+  }
+}
+
 .drift-title {
   font-size: 10px;
   font-weight: 700;
@@ -694,7 +704,7 @@ kbd {
 }
 
 .selector-col-narrow {
-  width: 78px;
+  width: 66px;
   flex-shrink: 0;
 }
 
@@ -1168,6 +1178,58 @@ kbd {
   .dash-columns {
     grid-template-columns: 1fr;
   }
+}
+
+/* Rolling Start Intro Countdown Overlay */
+.intro-countdown {
+  position: fixed;
+  top: max(18px, 7%);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 26px;
+  border-radius: 16px;
+  background: rgba(18, 24, 34, 0.52);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 14px 36px rgba(6, 10, 18, 0.34);
+  pointer-events: none;
+  text-align: center;
+}
+
+.intro-sub {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+
+.intro-num {
+  font-size: 40px;
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: 0.06em;
+  color: #f3f7fc;
+  text-shadow: 0 4px 20px rgba(72, 152, 248, 0.35);
+}
+
+.intro-num.go {
+  color: #7ee3a8;
+  text-shadow: 0 4px 22px rgba(94, 214, 146, 0.45);
+}
+
+.surface-btn {
+  width: 100%;
+}
+
+.surface-btn.active {
+  background: rgba(102, 162, 212, 0.28);
+  box-shadow: inset 0 0 0 1.5px rgba(132, 186, 224, 0.48);
+  color: #eef5fc;
 }
 
 /* ============================================================================

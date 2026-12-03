@@ -35,6 +35,8 @@ export class TougeAudio {
     this.screechFilter1 = null;
     this.screechFilter2 = null;
     this.screechGain = null;
+    this.wetSprayFilter = null;
+    this.wetSprayGain = null;
     this.masterLimiter = null;
 
     this.noiseBuffer = null;
@@ -45,6 +47,8 @@ export class TougeAudio {
     this.lastImpactTime = 0;
     this.lastPopTime = 0;
     this.lastWhooshTime = 0;
+    this.lastCurbTime = 0;
+    this.lastOverrunTime = 0;
     this.sirenOsc = null;
     this.sirenGain = null;
     this.engineProfile = 2; // 0 = AE86 4A-GE, 1 = GT86 FA20 Boxer, 2 = Exotic Flat-Plane V8
@@ -400,15 +404,30 @@ export class TougeAudio {
     sirenOsc.start();
     this.sirenOsc = sirenOsc;
 
+    // ---- Damp / After-Rain Tire Water-Spray Hiss Layer ----
+    const wetSrc = ctx.createBufferSource();
+    wetSrc.buffer = this.pinkBuffer;
+    wetSrc.loop = true;
+    this.wetSprayFilter = ctx.createBiquadFilter();
+    this.wetSprayFilter.type = 'bandpass';
+    this.wetSprayFilter.frequency.value = 1850;
+    this.wetSprayFilter.Q.value = 0.72;
+    this.wetSprayGain = ctx.createGain();
+    this.wetSprayGain.gain.value = 0.0001;
+    wetSrc.connect(this.wetSprayFilter);
+    this.wetSprayFilter.connect(this.wetSprayGain);
+    this.wetSprayGain.connect(this.masterLimiter);
+    wetSrc.start();
+
     this.ready = true;
     this.initializing = false;
   }
 
-  // Signature NFS: Hot Pursuit high-speed Doppler air-whoosh when screaming past civilian traffic!
-  playTrafficWhoosh(relSpeed = 40, soundEnabled = true) {
+  // Signature NFS high-speed Stereo Doppler air-whoosh when screaming past civilian traffic or rivals!
+  playTrafficWhoosh(relSpeed = 40, soundEnabled = true, pan = 0) {
     if (!this.ctx || !this.ready || !soundEnabled || !this.pinkBuffer) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastWhooshTime < 0.24) return;
+    if (now - this.lastWhooshTime < 0.22) return;
     this.lastWhooshTime = now;
 
     const intensity = clamp(relSpeed / 65, 0.35, 1.0);
@@ -417,20 +436,80 @@ export class TougeAudio {
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.Q.value = 1.6;
-    bp.frequency.setValueAtTime(1450 * intensity + 450, now);
-    bp.frequency.exponentialRampToValueAtTime(175, now + 0.34);
+    bp.Q.value = 1.65;
+    bp.frequency.setValueAtTime(1520 * intensity + 460, now);
+    bp.frequency.exponentialRampToValueAtTime(165, now + 0.34);
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.065);
+    g.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.06);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
 
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.masterLimiter);
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clamp(pan, -0.85, 0.85), now);
+      g.connect(panner);
+      panner.connect(this.masterLimiter);
+    } else {
+      g.connect(this.masterLimiter);
+    }
     src.start(now);
     src.stop(now + 0.38);
+  }
+
+  // Tactile rhythmic rumble-strip thump when tires clip painted mountain apex curbs!
+  playCurbRumble(speedNorm = 0.5, soundEnabled = true) {
+    if (!this.ctx || !this.ready || !soundEnabled) return;
+    const now = this.ctx.currentTime;
+    const interval = clamp(0.115 - speedNorm * 0.055, 0.052, 0.12);
+    if (now - this.lastCurbTime < interval) return;
+    this.lastCurbTime = now;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(68 + speedNorm * 22, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.042);
+
+    const g = this.ctx.createGain();
+    const vol = clamp(0.06 + speedNorm * 0.08, 0.05, 0.14);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+
+    osc.connect(g);
+    g.connect(this.masterLimiter);
+    osc.start(now);
+    osc.stop(now + 0.052);
+  }
+
+  // Crisp subtle exhaust overrun burble/pop on off-throttle decel into hairpins!
+  playOverrunPop(intensity = 0.65, soundEnabled = true) {
+    if (!this.ctx || !this.ready || !soundEnabled || !this.pinkBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastOverrunTime < 0.095) return;
+    this.lastOverrunTime = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(240 + Math.random() * 110, now);
+    bp.frequency.exponentialRampToValueAtTime(84, now + 0.075);
+    bp.Q.value = 1.3;
+
+    const gain = this.ctx.createGain();
+    const vol = clamp(0.16 * intensity, 0.05, 0.24);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterLimiter);
+    if (this.tunnelSendGain) gain.connect(this.tunnelSendGain);
+    src.start(now);
+    src.stop(now + 0.092);
   }
 
   updateSiren(proximity = 0, soundEnabled = true) {
@@ -534,7 +613,8 @@ export class TougeAudio {
     active,
     soundEnabled = true,
     envReverb = 0.08,
-    inCockpit = false
+    inCockpit = false,
+    isDampRoad = false
   ) {
     if (!this.ctx || !this.ready) return;
     const now = this.ctx.currentTime;
@@ -544,6 +624,7 @@ export class TougeAudio {
       this.windGain.gain.setTargetAtTime(0.0001, now, 0.08);
       this.nosGain.gain.setTargetAtTime(0.0001, now, 0.08);
       this.screechGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      if (this.wetSprayGain) this.wetSprayGain.gain.setTargetAtTime(0.0001, now, 0.08);
       if (this.sirenGain) this.sirenGain.gain.setTargetAtTime(0.0001, now, 0.08);
       if (this.tunnelSendGain) this.tunnelSendGain.gain.setTargetAtTime(0.0001, now, 0.08);
       return;
@@ -617,14 +698,23 @@ export class TougeAudio {
     this.windFilter.frequency.setTargetAtTime(170 + spd * 560, now, 0.08);
     this.windGain.gain.setTargetAtTime(spd > 0.05 ? 0.016 + spd * spd * 0.095 : 0.0001, now, 0.08);
 
+    // After-rain damp-asphalt tire water-spray hiss
+    if (this.wetSprayGain && this.wetSprayFilter) {
+      const sprayVol = isDampRoad && spd > 0.08 ? clamp(spd * 0.065 + driftIntensity * 0.035, 0.008, 0.095) : 0.0001;
+      this.wetSprayFilter.frequency.setTargetAtTime(1450 + spd * 1150, now, 0.08);
+      this.wetSprayGain.gain.setTargetAtTime(sprayVol, now, 0.09);
+    }
+
     // High-pressure intake / N2O induction rush
     this.nosFilter.frequency.setTargetAtTime(900 + spd * 1200, now, 0.06);
     this.nosGain.gain.setTargetAtTime(boostActive ? 0.12 : 0.0001, now, 0.06);
 
-    // Realistic rubber tire scrub & squeal
-    const driftVol = driftIntensity > 0.04 ? clamp(driftIntensity * 0.17, 0.012, 0.18) : 0.0001;
-    this.screechFilter1.frequency.setTargetAtTime(940 + driftIntensity * 340 + spd * 185, now, 0.05);
-    this.screechFilter2.frequency.setTargetAtTime(1600 + driftIntensity * 480 + spd * 245, now, 0.05);
+    // Realistic progressive rubber tire scrub & organic modulated drift howl (softer on damp asphalt!)
+    const wobble = Math.sin(now * 19.0) * 38 + Math.sin(now * 31.0) * 18;
+    const wetDampen = isDampRoad ? 0.72 : 1.0;
+    const driftVol = driftIntensity > 0.04 ? clamp(driftIntensity * 0.175 * wetDampen, 0.012, 0.18) : 0.0001;
+    this.screechFilter1.frequency.setTargetAtTime(920 + driftIntensity * 350 + spd * 180 + wobble, now, 0.045);
+    this.screechFilter2.frequency.setTargetAtTime(1580 + driftIntensity * 490 + spd * 240 + wobble * 1.4, now, 0.045);
     this.screechGain.gain.setTargetAtTime(driftVol, now, 0.045);
   }
 }
