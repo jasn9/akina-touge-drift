@@ -13,7 +13,7 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
       { name: 'rpm', defaultValue: 950, minValue: 600, maxValue: 10500, automationRate: 'k-rate' },
       { name: 'load', defaultValue: 0.08, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'shiftCut', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'profile', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }, // 0 = AE86 4A-GE, 1 = GT86 FA20
+      { name: 'profile', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' }, // 0 = AE86 4A-GE, 1 = GT86 FA20, 2 = Exotic Flat-Plane V8
       { name: 'speed', defaultValue: 0, minValue: 0, maxValue: 1.6, automationRate: 'k-rate' },
       { name: 'gear', defaultValue: 1, minValue: 1, maxValue: 6, automationRate: 'k-rate' },
       { name: 'cockpit', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
@@ -84,6 +84,7 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
 
     // 0: Toyota 4A-GE 20V Race-Spec Inline-4 (AE86 — screaming ITB bark, VVT cam @ 5,600 RPM, 9,000 RPM)
     // 1: Toyota/Subaru FA20 GT300/MFG Flat-4 Boxer (GT86 — deep unequal-length header rumble, 7,850 RPM)
+    // 2: Exotic 4.5L Flat-Plane Crank V8 (Ferrari 458 Italia — soaring Italian F1-like shriek to 9,100 RPM!)
     this.profiles = [
       {
         redline: 8850,
@@ -108,6 +109,18 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
         turbGain: 0.24,
         whineGain: 0.095,
         headerDrive: 2.08,
+      },
+      {
+        redline: 9100,
+        camOn: 5200,
+        camOff: 4900,
+        firePhases: [0.0, 0.125, 0.25, 0.375],
+        runnersL: [0.38, 0.42, 0.39, 0.43],
+        runnersR: [0.45, 0.49, 0.46, 0.50],
+        intakeGain: 0.70,
+        turbGain: 0.26,
+        whineGain: 0.055,
+        headerDrive: 2.42,
       },
     ];
   }
@@ -137,7 +150,8 @@ class TougeEngineProcessor extends AudioWorkletProcessor {
     const rpm = parameters.rpm[0];
     const load = parameters.load[0];
     const shiftCut = parameters.shiftCut[0];
-    const profIdx = parameters.profile[0] >= 0.5 ? 1 : 0;
+    const rawProf = Math.round(parameters.profile[0]);
+    const profIdx = rawProf < 0 ? 0 : rawProf >= this.profiles.length ? this.profiles.length - 1 : rawProf;
     const speed = parameters.speed[0];
     const gear = Math.round(parameters.gear[0]);
     const cockpit = parameters.cockpit[0];

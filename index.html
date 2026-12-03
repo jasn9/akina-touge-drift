@@ -61,6 +61,12 @@
       <span id="drift-angle" class="drift-angle mono">0°</span>
     </div>
 
+    <!-- Understated Hot Pursuit Nitrous Action Pill (Near Miss / Oncoming / Slipstream) -->
+    <div id="action-pill" class="action-pill hidden">
+      <span id="action-pill-text">NEAR MISS</span>
+      <span id="action-pill-bonus" class="action-bonus">+N2O</span>
+    </div>
+
     <!-- Top-Right: Clean Race Standings (Desktop) + GPS Minimap (Bottom-Left Desktop / Top-Right Mobile) -->
     <div class="hud-top-right">
       <div id="standings" class="standings-card"></div>
@@ -69,7 +75,7 @@
     <div class="gps-radar-wrap">
       <div class="minimap-box">
         <canvas id="minimap" width="172" height="172"></canvas>
-        <div id="minimap-label" class="minimap-label">AKINA × HAKONE PASS</div>
+        <div id="minimap-label" class="minimap-label">SEACREST × AKINA PASS</div>
       </div>
     </div>
 
@@ -77,7 +83,7 @@
       <div class="controls-bar">
         <span><kbd>WASD</kbd> Drive</span>
         <span><kbd>SPACE</kbd> Drift</span>
-        <span><kbd>N</kbd> Boost</span>
+        <span><kbd>N</kbd> Nitrous</span>
         <span><kbd>C</kbd> Cam</span>
         <span><kbd>T</kbd> Time</span>
         <span><kbd>R</kbd> Reset</span>
@@ -154,10 +160,10 @@
   <!-- Soft Frosted Unified Start / Finish Menu Overlay -->
   <div id="overlay" class="overlay">
     <div class="modal">
-      <div id="overlay-badge" class="badge">INITIAL D × MF GHOST • STREET RACE</div>
-      <h1 id="overlay-title">AKINA × HAKONE</h1>
+      <div id="overlay-badge" class="badge">HOT PURSUIT × TOUGE • OPEN ROAD</div>
+      <h1 id="overlay-title">AKINA PURSUIT</h1>
       <p id="overlay-subtitle" class="subtitle">
-        <strong>AE86 Trueno</strong> vs. Initial D &amp; MF Ghost rivals across 2 uphill &amp; downhill laps with live mountain street traffic.
+        <strong>458 Italia GT</strong> vs. Exotics, Initial D &amp; MF Ghost rivals through live street traffic &amp; SCPD pursuit.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
@@ -168,10 +174,38 @@
         </div>
       </div>
 
-      <!-- Unified Car Selector (Initial D + MF Ghost) -->
+      <!-- Unified Car Selector (Real High-Poly GLB Exotics + Initial D & MF Ghost) -->
       <div class="selector-label">CHOOSE YOUR CAR</div>
       <div id="car-selector" class="car-selector" role="group" aria-label="Choose Your Car">
-        <button type="button" class="car-btn active" data-car="ae86">
+        <button type="button" class="car-btn active" data-car="f458_red">
+          <span class="car-dot" style="background:#b82e38"></span>
+          <span class="car-info">
+            <span class="car-name">458 Italia GT</span>
+            <span class="car-meta">Exotic V8 • 3D GLB</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="f458_white">
+          <span class="car-dot" style="background:#e6eaf0"></span>
+          <span class="car-info">
+            <span class="car-name">458 Speciale</span>
+            <span class="car-meta">Exotic V8 • 3D GLB</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="f458_blue">
+          <span class="car-dot" style="background:#3466a8"></span>
+          <span class="car-info">
+            <span class="car-name">458 Alpine GT3</span>
+            <span class="car-meta">Exotic V8 • 3D GLB</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="police_458">
+          <span class="car-dot" style="background:linear-gradient(135deg,#e83848 50%,#3888f0 50%)"></span>
+          <span class="car-info">
+            <span class="car-name">SCPD Interceptor</span>
+            <span class="car-meta">Police • 3D GLB</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="ae86">
           <span class="car-dot" style="background:#e4e8ee"></span>
           <span class="car-info">
             <span class="car-name">AE86 Trueno</span>
@@ -199,66 +233,47 @@
             <span class="car-meta">MF Ghost • Power</span>
           </span>
         </button>
-        <button type="button" class="car-btn" data-car="fc3s">
-          <span class="car-dot" style="background:#d2dae4"></span>
-          <span class="car-info">
-            <span class="car-name">RX-7 FC3S</span>
-            <span class="car-meta">Initial D • Balanced</span>
-          </span>
-        </button>
-        <button type="button" class="car-btn" data-car="a110">
-          <span class="car-dot" style="background:#4278b8"></span>
-          <span class="car-info">
-            <span class="car-name">#4 Alpine A110</span>
-            <span class="car-meta">MF Ghost • Mid-Eng</span>
-          </span>
-        </button>
-        <button type="button" class="car-btn" data-car="r32">
-          <span class="car-dot" style="background:#49576d"></span>
-          <span class="car-info">
-            <span class="car-name">GT-R R32</span>
-            <span class="car-meta">Initial D • AWD</span>
-          </span>
-        </button>
-        <button type="button" class="car-btn" data-car="cayman">
-          <span class="car-dot" style="background:#b8c2ce"></span>
-          <span class="car-info">
-            <span class="car-name">#12 718 Cayman</span>
-            <span class="car-meta">MF Ghost • Precision</span>
-          </span>
-        </button>
       </div>
 
-      <!-- Time of Day Selector -->
-      <div class="selector-label">TIME OF DAY</div>
-      <div class="theme-selector" role="group" aria-label="Background Theme">
-        <button type="button" id="btn-theme-day" class="theme-btn active" data-theme="day">Day</button>
-        <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Dusk</button>
-        <button type="button" id="btn-theme-night" class="theme-btn" data-theme="night">Night</button>
+      <!-- Time of Day + Police Pursuit Toggle -->
+      <div class="selector-row-split">
+        <div class="selector-col">
+          <div class="selector-label">TIME OF DAY</div>
+          <div class="theme-selector" role="group" aria-label="Background Theme">
+            <button type="button" id="btn-theme-day" class="theme-btn active" data-theme="day">Day</button>
+            <button type="button" id="btn-theme-sunset" class="theme-btn" data-theme="sunset">Dusk</button>
+            <button type="button" id="btn-theme-night" class="theme-btn" data-theme="night">Night</button>
+          </div>
+        </div>
+        <div class="selector-col-narrow">
+          <div class="selector-label">POLICE</div>
+          <button type="button" id="btn-pursuit-toggle" class="theme-btn pursuit-btn active" aria-pressed="true">ON</button>
+        </div>
       </div>
 
       <div class="driver-row">
         <label for="driver-name">DRIVER</label>
-        <input id="driver-name" type="text" value="Takumi" maxlength="20" />
+        <input id="driver-name" type="text" value="Seacrest" maxlength="20" />
       </div>
 
       <div class="controls-grid">
         <div><kbd>W</kbd>/<kbd>S</kbd> Gas &amp; Brake</div>
         <div><kbd>A</kbd>/<kbd>D</kbd> Steer</div>
         <div><kbd>SPACE</kbd> Drift</div>
-        <div><kbd>N</kbd> Boost</div>
+        <div><kbd>N</kbd> Nitrous</div>
         <div><kbd>C</kbd> Camera</div>
         <div><kbd>T</kbd> Time • <kbd>M</kbd> Audio</div>
       </div>
       <div class="mobile-controls-hint">
-        Touch: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> • <strong>DRIFT</strong> • <strong>N2O</strong>
+        Touch: <strong>◀ ▶</strong> Steer • <strong>GAS / BRK</strong> • <strong>DRIFT</strong> • <strong>N2O</strong> (Near-miss &amp; Oncoming refill N2O!)
       </div>
 
-      <button id="start-btn" class="start-btn">START STREET RACE</button>
+      <button id="start-btn" class="start-btn">START PURSUIT RACE</button>
 
       <div class="leaderboard-box">
         <div class="lb-title">BEST RUNS</div>
         <div id="leaderboard-list" class="lb-list">Loading...</div>
+        <div class="credits-note">3D &amp; PBR Assets: Poly Haven (CC0) • Three.js (MIT)</div>
       </div>
     </div>
   </div>

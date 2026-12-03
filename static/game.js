@@ -1,9 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
-import { createInitialDCar, createTrafficCar } from './cars.js';
+import { RGBELoader } from './vendor/RGBELoader.js';
+import { createInitialDCar, createTrafficCar, preloadCarAssets } from './cars.js';
 import { TougeAudio } from './audio.js';
 
 // ============================================================================
-// Akina × Hakone Touge Street Race — Unified Initial D & MF Ghost 3D Racer
+// Akina Pursuit — Real GLB Exotic Supercars, Poly Haven HDRI/PBR & Touge Icons
 // ============================================================================
 
 const CONTAINER = document.getElementById('game-container');
@@ -30,6 +31,9 @@ const DRIFT_BANNER = document.getElementById('drift-banner');
 const DRIFT_MULT = document.getElementById('drift-mult');
 const DRIFT_COMBO = document.getElementById('drift-combo');
 const DRIFT_ANGLE = document.getElementById('drift-angle');
+const ACTION_PILL = document.getElementById('action-pill');
+const ACTION_PILL_TEXT = document.getElementById('action-pill-text');
+const ACTION_PILL_BONUS = document.getElementById('action-pill-bonus');
 const STANDINGS_EL = document.getElementById('standings');
 const MINIMAP_CANVAS = document.getElementById('minimap');
 const MINIMAP_CTX = MINIMAP_CANVAS.getContext('2d');
@@ -51,6 +55,7 @@ const CAR_BUTTONS = Array.from(document.querySelectorAll('#car-selector .car-btn
 const BTN_THEME_DAY = document.getElementById('btn-theme-day');
 const BTN_THEME_SUNSET = document.getElementById('btn-theme-sunset');
 const BTN_THEME_NIGHT = document.getElementById('btn-theme-night');
+const BTN_PURSUIT = document.getElementById('btn-pursuit-toggle');
 const SECTOR_ALERT = document.getElementById('sector-alert');
 const SECTOR_ALERT_TAG = document.getElementById('sector-alert-tag');
 const SECTOR_ALERT_TEXT = document.getElementById('sector-alert-text');
@@ -64,16 +69,21 @@ const TIRE_ELS = {
 const BTN_CAM = document.getElementById('btn-cam');
 const CAMERA_LABELS = ['CHASE', 'SIM', 'HOOD', 'WIDE'];
 
-// Unified Initial D × MF Ghost Roster — player picks any car and races a mixed grid!
+// Unified Hot Pursuit Exotics (Real High-Poly Draco GLB) + Initial D × MF Ghost Roster
 const CAR_ROSTER = {
-  ae86:   { id: 'ae86',   label: 'AE86 Trueno',     driver: 'Takumi',     series: 'initiald', color: '#e4e8ee', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.00, agilityMult: 1.05, gripMult: 1.04, rivalName: 'Takumi (AE86 Trueno)',       skill: 1.00, driftStyle: 0.85 },
-  gt86:   { id: 'gt86',   label: '#86 GT86',        driver: 'Kanata',     series: 'mfg',      color: '#b3343e', hoodHex: 0xb3343e, stripeHex: 0xd8b272, speedMult: 1.01, agilityMult: 1.06, gripMult: 1.06, rivalName: 'Kanata (#86 GT86)',          skill: 1.01, driftStyle: 0.72 },
-  fd3s:   { id: 'fd3s',   label: 'RX-7 FD3S',       driver: 'Keisuke',    series: 'initiald', color: '#deb94f', hoodHex: 0xdeb94f, stripeHex: 0x262c36, speedMult: 1.03, agilityMult: 1.03, gripMult: 1.00, rivalName: 'Keisuke (RX-7 FD)',          skill: 0.99, driftStyle: 0.86 },
-  r35:    { id: 'r35',    label: '#9 GT-R NISMO',   driver: 'Shun Aiba',  series: 'mfg',      color: '#d8dde6', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.05, agilityMult: 0.99, gripMult: 1.04, rivalName: '#9 Shun Aiba (GT-R NISMO)',  skill: 0.99, driftStyle: 0.30 },
-  fc3s:   { id: 'fc3s',   label: 'RX-7 FC3S',       driver: 'Ryosuke',    series: 'initiald', color: '#d2dae4', hoodHex: 0xe4e8ef, stripeHex: 0xc96d74, speedMult: 1.02, agilityMult: 1.03, gripMult: 1.02, rivalName: 'Ryosuke (RX-7 FC)',          skill: 1.02, driftStyle: 0.72 },
-  a110:   { id: 'a110',   label: '#4 Alpine A110',  driver: 'Sawatari',   series: 'mfg',      color: '#4278b8', hoodHex: 0x4278b8, stripeHex: 0xe4e8ee, speedMult: 1.02, agilityMult: 1.07, gripMult: 1.04, rivalName: '#4 Sawatari (Alpine A110)',  skill: 1.01, driftStyle: 0.78 },
-  r32:    { id: 'r32',    label: 'GT-R R32',        driver: 'Nakazato',   series: 'initiald', color: '#49576d', hoodHex: 0x354052, stripeHex: 0xd8b272, speedMult: 1.03, agilityMult: 0.98, gripMult: 1.07, rivalName: 'Nakazato (GT-R R32)',        skill: 0.97, driftStyle: 0.25 },
-  cayman: { id: 'cayman', label: '#12 718 Cayman',  driver: 'Beckenbauer',series: 'mfg',      color: '#b8c2ce', hoodHex: 0xb8c2ce, stripeHex: 0xd8b272, speedMult: 1.04, agilityMult: 1.04, gripMult: 1.05, rivalName: '#12 Beckenbauer (Cayman)',   skill: 1.03, driftStyle: 0.56 },
+  f458_red:    { id: 'f458_red',    label: '458 Italia GT',    driver: 'Seacrest',   series: 'exotic',   color: '#b82e38', hoodHex: 0xb82e38, stripeHex: 0xd8b272, speedMult: 1.07, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Italia GT',             skill: 1.03, driftStyle: 0.65 },
+  f458_white:  { id: 'f458_white',  label: '458 Speciale',     driver: 'Veloce',     series: 'exotic',   color: '#e6eaf0', hoodHex: 0xe6eaf0, stripeHex: 0xc96d74, speedMult: 1.08, agilityMult: 1.06, gripMult: 1.05, rivalName: '458 Speciale',              skill: 1.04, driftStyle: 0.68 },
+  f458_blue:   { id: 'f458_blue',   label: '458 Alpine GT3',   driver: 'Corsa',      series: 'exotic',   color: '#3466a8', hoodHex: 0x3466a8, stripeHex: 0xe6eaf0, speedMult: 1.06, agilityMult: 1.07, gripMult: 1.07, rivalName: '458 Alpine GT3',            skill: 1.02, driftStyle: 0.62 },
+  f458_silver: { id: 'f458_silver', label: '458 Carbon Silver',driver: 'Apex',       series: 'exotic',   color: '#b4bec9', hoodHex: 0xb4bec9, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Carbon Silver',         skill: 1.01, driftStyle: 0.58 },
+  police_458:  { id: 'police_458',  label: 'SCPD Interceptor', driver: 'Officer 01', series: 'exotic',   color: '#3888f0', hoodHex: 0x1c212b, stripeHex: 0x3888f0, speedMult: 1.08, agilityMult: 1.05, gripMult: 1.08, rivalName: 'SCPD 458 Interceptor',      skill: 1.05, driftStyle: 0.45, isPolice: true },
+  ae86:        { id: 'ae86',        label: 'AE86 Trueno',      driver: 'Takumi',     series: 'initiald', color: '#e4e8ee', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.01, agilityMult: 1.06, gripMult: 1.04, rivalName: 'Takumi (AE86 Trueno)',      skill: 1.00, driftStyle: 0.85 },
+  gt86:        { id: 'gt86',        label: '#86 GT86',         driver: 'Kanata',     series: 'mfg',      color: '#b3343e', hoodHex: 0xb3343e, stripeHex: 0xd8b272, speedMult: 1.02, agilityMult: 1.07, gripMult: 1.06, rivalName: 'Kanata (#86 GT86)',         skill: 1.01, driftStyle: 0.72 },
+  fd3s:        { id: 'fd3s',        label: 'RX-7 FD3S',        driver: 'Keisuke',    series: 'initiald', color: '#deb94f', hoodHex: 0xdeb94f, stripeHex: 0x262c36, speedMult: 1.04, agilityMult: 1.04, gripMult: 1.01, rivalName: 'Keisuke (RX-7 FD)',         skill: 1.00, driftStyle: 0.86 },
+  r35:         { id: 'r35',         label: '#9 GT-R NISMO',    driver: 'Shun Aiba',  series: 'mfg',      color: '#d8dde6', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.00, gripMult: 1.05, rivalName: '#9 Shun Aiba (GT-R NISMO)', skill: 1.01, driftStyle: 0.30 },
+  fc3s:        { id: 'fc3s',        label: 'RX-7 FC3S',        driver: 'Ryosuke',    series: 'initiald', color: '#d2dae4', hoodHex: 0xe4e8ef, stripeHex: 0xc96d74, speedMult: 1.03, agilityMult: 1.03, gripMult: 1.02, rivalName: 'Ryosuke (RX-7 FC)',         skill: 1.02, driftStyle: 0.72 },
+  a110:        { id: 'a110',        label: '#4 Alpine A110',   driver: 'Sawatari',   series: 'mfg',      color: '#4278b8', hoodHex: 0x4278b8, stripeHex: 0xe4e8ee, speedMult: 1.03, agilityMult: 1.07, gripMult: 1.04, rivalName: '#4 Sawatari (Alpine A110)', skill: 1.01, driftStyle: 0.78 },
+  r32:         { id: 'r32',         label: 'GT-R R32',         driver: 'Nakazato',   series: 'initiald', color: '#49576d', hoodHex: 0x354052, stripeHex: 0xd8b272, speedMult: 1.04, agilityMult: 0.99, gripMult: 1.07, rivalName: 'Nakazato (GT-R R32)',       skill: 0.98, driftStyle: 0.25 },
+  cayman:      { id: 'cayman',      label: '#12 718 Cayman',   driver: 'Beckenbauer',series: 'mfg',      color: '#b8c2ce', hoodHex: 0xb8c2ce, stripeHex: 0xd8b272, speedMult: 1.05, agilityMult: 1.04, gripMult: 1.05, rivalName: '#12 Beckenbauer (Cayman)',  skill: 1.03, driftStyle: 0.56 },
 };
 const DEFAULT_DRIVER_NAMES = new Set(Object.values(CAR_ROSTER).map((c) => c.driver));
 
@@ -92,13 +102,17 @@ const keys = {
 
 let cameraMode = 0; // 0: Chase, 1: 3D Sim Cockpit, 2: Hood, 3: Wide Drift
 let soundEnabled = true;
-let selectedCarId = 'ae86'; // Player's chosen car from Initial D + MF Ghost roster
-let gameMode = 'initiald';  // Derived audio engine profile ('initiald' or 'mfg')
-let skyTheme = 'day';       // 'day', 'sunset', or 'night'
-let envCtrl = null;         // Dynamic theme, reverb & mountain mist controller returned by buildEnvironment
-let cockpitRig = null;      // Interactive 3D motorsport driver cockpit (wheel, MoTeC shift LEDs, hood)
+let policeEnabled = true;        // Active SCPD Police Interceptor pursuit toggle!
+let selectedCarId = 'f458_red';  // Default hero car: real High-Poly Draco Ferrari 458 Italia GLB!
+let gameMode = 'exotic';         // Derived audio engine profile ('exotic', 'initiald', or 'mfg')
+let skyTheme = 'day';            // 'day', 'sunset', or 'night'
+let envCtrl = null;              // Dynamic HDRI, PBR, reverb & mist controller returned by buildEnvironment
+let cockpitRig = null;           // Interactive 3D motorsport driver cockpit
 let cockpitSteerSmooth = 0;
 let cockpitPrevSpeed = 0;
+let actionPillTimer = 0;
+let actionPillLabel = '';
+let actionPillSub = '';
 
 const audio = new TougeAudio();
 
@@ -531,6 +545,138 @@ function createTerrainTexture() {
   return tex;
 }
 
+// Composite soft mountain road markings & concrete gutters cleanly over Poly Haven photoscanned asphalt!
+function buildRoadMapFromPhoto(photoImg) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+
+  // Tile the real photoscanned asphalt crisply across road width & length
+  ctx.drawImage(photoImg, 0, 0, 512, 512);
+
+  // Subtle dual-lane rubber tire wear shading for depth & natural low glare
+  const trackGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  trackGrad.addColorStop(0.0, 'rgba(30,34,40,0.28)');
+  trackGrad.addColorStop(0.22, 'rgba(20,24,30,0.24)');
+  trackGrad.addColorStop(0.5, 'rgba(36,40,46,0.12)');
+  trackGrad.addColorStop(0.78, 'rgba(20,24,30,0.24)');
+  trackGrad.addColorStop(1.0, 'rgba(30,34,40,0.28)');
+  ctx.fillStyle = trackGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Soft concrete mountain drainage gutters along far outer shoulders
+  ctx.fillStyle = 'rgba(102, 108, 116, 0.88)';
+  ctx.fillRect(0, 0, 20, 512);
+  ctx.fillRect(492, 0, 20, 512);
+  ctx.fillStyle = 'rgba(38, 42, 48, 0.82)';
+  ctx.fillRect(20, 0, 4, 512);
+  ctx.fillRect(488, 0, 4, 512);
+
+  // Soft eye-friendly warm off-white road shoulder lines
+  ctx.fillStyle = 'rgba(214, 218, 222, 0.68)';
+  ctx.fillRect(30, 0, 8, 512);
+  ctx.fillRect(474, 0, 8, 512);
+
+  // Warm soft-ochre Japanese mountain center lane dashes
+  ctx.fillStyle = 'rgba(216, 180, 102, 0.78)';
+  for (let y = 18; y < 512; y += 96) {
+    ctx.fillRect(252, y, 8, 52);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// Realistic alpha-cutout Japanese Cedar / Alpine Pine evergreen bough card texture (replaces low-poly cones!)
+function createPineFoliageCardTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 320;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 320);
+
+  // Deterministic PRNG for lush, repeatable evergreen bough silhouettes
+  let seed = 948271;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Central woody evergreen stem (partially veiled by overlapping foliage boughs)
+  const stemGrad = ctx.createLinearGradient(120, 0, 136, 0);
+  stemGrad.addColorStop(0, '#36291f');
+  stemGrad.addColorStop(0.5, '#4b3a2c');
+  stemGrad.addColorStop(1, '#2b2018');
+  ctx.fillStyle = stemGrad;
+  ctx.fillRect(123, 36, 10, 276);
+
+  // Draw 11 organic overlapping tiers of feathered cedar boughs from bottom up to spire
+  const tiers = 11;
+  for (let t = 0; t < tiers; t++) {
+    const frac = t / (tiers - 1); // 0 = bottom wide boughs, 1 = top pine spire
+    const yBase = 282 - frac * 244;
+    const halfSpan = (1 - frac * 0.84) * 102 + 12;
+    const boughCount = Math.max(5, Math.round(14 - frac * 7));
+
+    for (let k = 0; k < boughCount; k++) {
+      const u = boughCount === 1 ? 0 : (k / (boughCount - 1)) * 2 - 1; // -1..+1
+      const jitterX = (rand() - 0.5) * 18;
+      const jitterY = (rand() - 0.5) * 16;
+      const bx = 128 + u * halfSpan * (0.72 + rand() * 0.28) + jitterX;
+      // Natural slightly drooping pine bough arc toward outer tips
+      const droop = Math.abs(u) * (16 - frac * 10);
+      const by = yBase + droop + jitterY;
+
+      // Dark shadowed underside cluster -> mid cedar green -> sunlit soft pine highlight
+      const rMain = (15 + rand() * 14) * (1 - frac * 0.42);
+      const shadeRoll = rand();
+      const col =
+        frac > 0.72 || shadeRoll > 0.72
+          ? '#6f8d68'
+          : shadeRoll > 0.34
+            ? '#4f6d4c'
+            : '#375038';
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, rMain * 1.18, rMain * 0.72, u * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Feathered pine needle sprigs around cluster perimeter for natural organic silhouette!
+      for (let n = 0; n < 7; n++) {
+        const ang = (n / 7) * Math.PI * 2 + rand() * 0.6;
+        const dist = rMain * (0.55 + rand() * 0.55);
+        const nx = bx + Math.cos(ang) * dist * 1.15;
+        const ny = by + Math.sin(ang) * dist * 0.75;
+        const nr = rMain * (0.28 + rand() * 0.24);
+        ctx.fillStyle = n % 3 === 0 ? '#789770' : n % 2 === 0 ? '#486545' : '#2f4530';
+        ctx.beginPath();
+        ctx.ellipse(nx, ny, nr * 1.25, nr * 0.65, ang * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Crisp feathered pine leader tip at apex
+  ctx.fillStyle = '#6a8862';
+  ctx.beginPath();
+  ctx.moveTo(128, 12);
+  ctx.lineTo(140, 46);
+  ctx.lineTo(116, 46);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function createSmokeSpriteTexture() {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -873,7 +1019,16 @@ function buildEnvironment(scene, track, renderer) {
     night: createThemeEnvMap(renderer, 'night'),
   };
 
-  scene.background = new THREE.Color(0x090d16);
+  // Real Poly Haven CC0 360° Photographic HDRI Skies & IBL Reflections (loaded asynchronously, cached per theme)
+  const hdrCache = { day: null, sunset: null, night: null };
+  const hdrLoading = { day: false, sunset: false, night: false };
+  const rgbeLoader = new RGBELoader();
+  const hdrPmrem = new THREE.PMREMGenerator(renderer);
+  hdrPmrem.compileEquirectangularShader();
+  let activeThemeName = 'day';
+
+  const fallbackBgColor = new THREE.Color(0x090d16);
+  scene.background = fallbackBgColor;
   const fog = new THREE.FogExp2(0x0c1320, 0.00105);
   scene.fog = fog;
 
@@ -1174,10 +1329,13 @@ function buildEnvironment(scene, track, renderer) {
     return geo;
   };
 
-  const mountainMat = new THREE.MeshLambertMaterial({
+  const mountainMat = new THREE.MeshStandardMaterial({
     map: terrainTex,
     vertexColors: true,
     color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.28,
   });
 
   const centralMassif = [
@@ -1357,14 +1515,16 @@ function buildEnvironment(scene, track, renderer) {
   const nightLampsGroup = new THREE.Group();
   scene.add(nightLampsGroup);
 
-  // 3-Tiered Realistic Japanese Cedar / Cypress Foliage (fast instanced Lambert with natural color variation!)
-  const treeTrunkGeo = new THREE.CylinderGeometry(0.28, 0.46, 3.6, 6);
+  // Realistic Japanese Cedar / Alpine Pine Foliage (3 crossed alpha-cutout evergreen cards per tree!)
+  const treeTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 4.2, 6);
   const treeTrunkMat = new THREE.MeshLambertMaterial({ color: 0x453528 });
-  const tier1Geo = new THREE.ConeGeometry(3.4, 5.2, 8);
-  const tier2Geo = new THREE.ConeGeometry(2.6, 4.8, 8);
-  const tier3Geo = new THREE.ConeGeometry(1.75, 4.2, 8);
+  const pineCardGeo = new THREE.PlaneGeometry(8.4, 11.4);
+  const pineCardTex = createPineFoliageCardTexture();
   const treeFoliageMat = new THREE.MeshLambertMaterial({
+    map: pineCardTex,
     color: 0xffffff,
+    alphaTest: 0.38,
+    side: THREE.DoubleSide,
   });
 
   // Shared weathered Japanese concrete material for Rock-Shed Gallery & Cliff Retaining Walls
@@ -1934,42 +2094,111 @@ function buildEnvironment(scene, track, renderer) {
   }
 
   const trunkInst = new THREE.InstancedMesh(treeTrunkGeo, treeTrunkMat, treesToPlace.length);
-  const tier1Inst = new THREE.InstancedMesh(tier1Geo, treeFoliageMat, treesToPlace.length);
-  const tier2Inst = new THREE.InstancedMesh(tier2Geo, treeFoliageMat, treesToPlace.length);
-  const tier3Inst = new THREE.InstancedMesh(tier3Geo, treeFoliageMat, treesToPlace.length);
+  const cardAInst = new THREE.InstancedMesh(pineCardGeo, treeFoliageMat, treesToPlace.length);
+  const cardBInst = new THREE.InstancedMesh(pineCardGeo, treeFoliageMat, treesToPlace.length);
   const treePalette = [
-    new THREE.Color(0x284b2e),
-    new THREE.Color(0x325736),
-    new THREE.Color(0x234229),
-    new THREE.Color(0x3c5f3a),
-    new THREE.Color(0x2b4e33),
+    new THREE.Color(0xdce6da),
+    new THREE.Color(0xe6ece2),
+    new THREE.Color(0xccdacb),
+    new THREE.Color(0xe0e8d6),
+    new THREE.Color(0xd2dfd4),
   ];
 
   treesToPlace.forEach(([x, y, z, s, yaw], idx) => {
     dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(s, s, s);
-    dummy.position.set(x, y + 1.8 * s, z);
+    dummy.position.set(x, y + 2.0 * s, z);
     dummy.updateMatrix();
     trunkInst.setMatrixAt(idx, dummy.matrix);
 
-    dummy.position.set(x, y + 4.8 * s, z);
+    const cardY = y + 6.9 * s;
+    dummy.position.set(x, cardY, z);
+    dummy.rotation.set(0, yaw, 0);
     dummy.updateMatrix();
-    tier1Inst.setMatrixAt(idx, dummy.matrix);
+    cardAInst.setMatrixAt(idx, dummy.matrix);
 
-    dummy.position.set(x, y + 7.5 * s, z);
+    dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
     dummy.updateMatrix();
-    tier2Inst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(x, y + 9.9 * s, z);
-    dummy.updateMatrix();
-    tier3Inst.setMatrixAt(idx, dummy.matrix);
+    cardBInst.setMatrixAt(idx, dummy.matrix);
 
     const col = treePalette[idx % treePalette.length];
-    tier1Inst.setColorAt(idx, col);
-    tier2Inst.setColorAt(idx, col);
-    tier3Inst.setColorAt(idx, col);
+    cardAInst.setColorAt(idx, col);
+    cardBInst.setColorAt(idx, col);
   });
-  scene.add(trunkInst, tier1Inst, tier2Inst, tier3Inst);
+  scene.add(trunkInst, cardAInst, cardBInst);
+
+  // ---- Load Real Poly Haven CC0 Photoscanned PBR Surface Textures (Asphalt, Cliff Rock & Alpine Terrain) ----
+  const texLoader = new THREE.TextureLoader();
+
+  // 1. Real Photoscanned Road Asphalt (Diffuse composited with road markings + Normal + Roughness)
+  const asphaltImg = new Image();
+  asphaltImg.onload = () => {
+    const photoRoadMap = buildRoadMapFromPhoto(asphaltImg);
+    roadMat.map = photoRoadMap;
+    roadMat.needsUpdate = true;
+  };
+  asphaltImg.src = './static/assets/textures/asphalt_diff.jpg';
+
+  texLoader.load('./static/assets/textures/asphalt_nor.jpg', (norTex) => {
+    norTex.wrapS = THREE.RepeatWrapping;
+    norTex.wrapT = THREE.RepeatWrapping;
+    norTex.anisotropy = 8;
+    roadMat.normalMap = norTex;
+    roadMat.normalScale = new THREE.Vector2(0.65, 0.65);
+    roadMat.bumpMap = null;
+    roadMat.needsUpdate = true;
+  });
+
+  texLoader.load('./static/assets/textures/asphalt_rough.jpg', (roughTex) => {
+    roughTex.wrapS = THREE.RepeatWrapping;
+    roughTex.wrapT = THREE.RepeatWrapping;
+    roughTex.anisotropy = 4;
+    roadMat.roughnessMap = roughTex;
+    roadMat.needsUpdate = true;
+  });
+
+  // 2. Real Photoscanned Cliff Rock (Mountain Massif + Roadside Granite Outcrops)
+  texLoader.load('./static/assets/textures/rock_diff.jpg', (rockDiff) => {
+    rockDiff.colorSpace = THREE.SRGBColorSpace;
+    rockDiff.wrapS = THREE.RepeatWrapping;
+    rockDiff.wrapT = THREE.RepeatWrapping;
+    rockDiff.repeat.set(9, 9);
+    rockDiff.anisotropy = 4;
+    mountainMat.map = rockDiff;
+    mountainMat.needsUpdate = true;
+
+    const outcropDiff = rockDiff.clone();
+    outcropDiff.needsUpdate = true;
+    outcropDiff.repeat.set(1.5, 1.5);
+    rockMat.map = outcropDiff;
+    rockMat.needsUpdate = true;
+  });
+
+  texLoader.load('./static/assets/textures/rock_nor.jpg', (rockNor) => {
+    rockNor.wrapS = THREE.RepeatWrapping;
+    rockNor.wrapT = THREE.RepeatWrapping;
+    rockNor.repeat.set(9, 9);
+    mountainMat.normalMap = rockNor;
+    mountainMat.normalScale = new THREE.Vector2(0.72, 0.72);
+    mountainMat.needsUpdate = true;
+  });
+
+  // 3. Real Photoscanned Alpine Forest Floor (Valley Floor + Hillside Embankments)
+  texLoader.load('./static/assets/textures/terrain_diff.jpg', (terrDiff) => {
+    terrDiff.colorSpace = THREE.SRGBColorSpace;
+    terrDiff.wrapS = THREE.RepeatWrapping;
+    terrDiff.wrapT = THREE.RepeatWrapping;
+    terrDiff.repeat.set(52, 52);
+    terrDiff.anisotropy = 4;
+    groundMat.map = terrDiff;
+    groundMat.needsUpdate = true;
+
+    const bankPhoto = terrDiff.clone();
+    bankPhoto.needsUpdate = true;
+    bankPhoto.repeat.set(2.4, 2.4);
+    bankMat.map = bankPhoto;
+    bankMat.needsUpdate = true;
+  });
 
   // ---- Realistic Japanese Steel Highway Gantries (Valley Start/Finish & Summit Crest +118m — zero flashy neon!) ----
   const pillarGeo = new THREE.BoxGeometry(0.75, 9.2, 0.75);
@@ -2010,7 +2239,7 @@ function buildEnvironment(scene, track, renderer) {
     return { bannerMat };
   };
 
-  const startGantry = createGantry(pts[0], 'AKINA × HAKONE  •  MOUNTAIN PASS');
+  const startGantry = createGantry(pts[0], 'AKINA PURSUIT  •  MOUNTAIN PASS');
   let summitIdx = 0;
   for (let i = 1; i < n; i++) {
     if (pts[i].y > pts[summitIdx].y) summitIdx = i;
@@ -2020,37 +2249,81 @@ function buildEnvironment(scene, track, renderer) {
   let baseFogDensity = 0.00062;
   let baseFogColor = new THREE.Color(0xcedae2);
 
+  const applyLoadedHdriToScene = (t) => {
+    const entry = hdrCache[t];
+    if (!entry) return false;
+    scene.environment = entry.env;
+    scene.background = entry.bg;
+    scene.backgroundBlurriness = 0;
+    scene.backgroundIntensity = t === 'day' ? 0.88 : t === 'sunset' ? 0.84 : 0.78;
+    skyDome.visible = false;
+    sunGroup.visible = false;
+    moonGroup.visible = false;
+    stars.visible = false;
+    return true;
+  };
+
+  const ensureHdriTheme = (t) => {
+    if (hdrCache[t] || hdrLoading[t]) return;
+    hdrLoading[t] = true;
+    rgbeLoader.load(
+      `./static/assets/hdri/${t}.hdr`,
+      (hdrTex) => {
+        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+        const envTex = hdrPmrem.fromEquirectangular(hdrTex).texture;
+        hdrCache[t] = { env: envTex, bg: hdrTex };
+        hdrLoading[t] = false;
+        if (activeThemeName === t) {
+          applyLoadedHdriToScene(t);
+        }
+      },
+      undefined,
+      (err) => {
+        hdrLoading[t] = false;
+        console.warn(`HDRI load failed for ${t}, keeping procedural sky:`, err);
+      }
+    );
+  };
+
   return {
     applyTheme(theme) {
       const t = theme === 'day' || theme === 'sunset' ? theme : 'night';
+      activeThemeName = t;
       skyMat.map = skyTextures[t];
       skyMat.needsUpdate = true;
-      scene.environment = envMaps[t];
+
+      const hasRealHdri = applyLoadedHdriToScene(t);
+      if (!hasRealHdri) {
+        scene.environment = envMaps[t];
+        scene.background = fallbackBgColor;
+        skyDome.visible = true;
+        ensureHdriTheme(t);
+      }
 
       if (t === 'day') {
         baseFogColor.setHex(0xcbd8e0);
-        baseFogDensity = 0.00058;
-        scene.background.setHex(0xa8c2d6);
+        baseFogDensity = 0.00054;
+        fallbackBgColor.setHex(0xa8c2d6);
         hemi.color.setHex(0xdde8f2);
         hemi.groundColor.setHex(0x606c5c);
-        hemi.intensity = 1.42;
+        hemi.intensity = 1.32;
         keyLight.color.setHex(0xfbf1e2);
-        keyLight.intensity = 1.65;
+        keyLight.intensity = 1.55;
         keyOffset.set(72, 110, 58);
         rimLight.color.setHex(0xb8d0e4);
-        rimLight.intensity = 0.42;
-        groundMat.color.setHex(0x5b6e56);
-        bankMat.color.setHex(0x647460);
-        mountainMat.color.setHex(0xdce2da);
+        rimLight.intensity = 0.38;
+        groundMat.color.setHex(0x6b7c62);
+        bankMat.color.setHex(0x707e68);
+        mountainMat.color.setHex(0xd4dad2);
         distantRangeMat.color.setHex(0x8fa9be);
         concreteMat.color.setHex(0xc4c8cc);
         rockMat.color.setHex(0xbec2c4);
         bushMat.color.setHex(0xc4d0be);
-        treeFoliageMat.color.setHex(0xc2cebc);
+        treeFoliageMat.color.setHex(0xd2dcd0);
         lakeMat.color.setHex(0x457492);
-        roadMat.roughness = 1.0;
+        roadMat.roughness = 0.94;
         roadMat.metalness = 0.02;
-        roadMat.envMapIntensity = 0.14;
+        roadMat.envMapIntensity = 0.16;
         roadMat.needsUpdate = true;
         lampMat.color.setHex(0x9ca4ae);
         moonGroup.visible = false;
@@ -2058,35 +2331,35 @@ function buildEnvironment(scene, track, renderer) {
         cityLights.visible = false;
         nightLampsGroup.visible = false;
         overlookNightGroup.visible = false;
-        sunGroup.visible = true;
+        sunGroup.visible = !hasRealHdri;
         sunMat.color.setHex(0xfaf2e2);
         sunMesh.position.set(cx + 820, 680, cz + 680);
         sunHalo.position.copy(sunMesh.position);
-        renderer.toneMappingExposure = 0.98;
+        renderer.toneMappingExposure = 0.94;
       } else if (t === 'sunset') {
         baseFogColor.setHex(0xa6897f);
-        baseFogDensity = 0.00072;
-        scene.background.setHex(0x7c686d);
+        baseFogDensity = 0.00068;
+        fallbackBgColor.setHex(0x7c686d);
         hemi.color.setHex(0xf0cfb4);
         hemi.groundColor.setHex(0x4b4442);
-        hemi.intensity = 1.24;
+        hemi.intensity = 1.18;
         keyLight.color.setHex(0xf2ba8a);
-        keyLight.intensity = 1.55;
+        keyLight.intensity = 1.48;
         keyOffset.set(95, 46, 76);
         rimLight.color.setHex(0x9aaec8);
-        rimLight.intensity = 0.44;
-        groundMat.color.setHex(0x4f564b);
-        bankMat.color.setHex(0x5d5b54);
-        mountainMat.color.setHex(0xc4b8ae);
+        rimLight.intensity = 0.42;
+        groundMat.color.setHex(0x5c6256);
+        bankMat.color.setHex(0x68655c);
+        mountainMat.color.setHex(0xc2b5aa);
         distantRangeMat.color.setHex(0x867880);
         concreteMat.color.setHex(0xb2aba4);
         rockMat.color.setHex(0xaca49c);
         bushMat.color.setHex(0x9aa28e);
-        treeFoliageMat.color.setHex(0x949e8b);
+        treeFoliageMat.color.setHex(0xa6ad9a);
         lakeMat.color.setHex(0x645c60);
-        roadMat.roughness = 0.96;
+        roadMat.roughness = 0.90;
         roadMat.metalness = 0.03;
-        roadMat.envMapIntensity = 0.20;
+        roadMat.envMapIntensity = 0.22;
         roadMat.needsUpdate = true;
         lampMat.color.setHex(0xf4d8a4);
         moonGroup.visible = false;
@@ -2094,44 +2367,44 @@ function buildEnvironment(scene, track, renderer) {
         cityLights.visible = true;
         nightLampsGroup.visible = true;
         overlookNightGroup.visible = true;
-        sunGroup.visible = true;
+        sunGroup.visible = !hasRealHdri;
         sunMat.color.setHex(0xf4cc96);
         sunMesh.position.set(cx + 880, 210, cz + 720);
         sunHalo.position.copy(sunMesh.position);
-        renderer.toneMappingExposure = 1.00;
+        renderer.toneMappingExposure = 0.96;
       } else {
         baseFogColor.setHex(0x1b2536);
-        baseFogDensity = 0.00095;
-        scene.background.setHex(0x141d2c);
+        baseFogDensity = 0.00090;
+        fallbackBgColor.setHex(0x141d2c);
         hemi.color.setHex(0x8ea6c8);
         hemi.groundColor.setHex(0x28323a);
-        hemi.intensity = 1.12;
+        hemi.intensity = 1.08;
         keyLight.color.setHex(0xcfdcf0);
-        keyLight.intensity = 1.08;
+        keyLight.intensity = 1.05;
         keyOffset.set(55, 88, -62);
         rimLight.color.setHex(0xd6bc9a);
-        rimLight.intensity = 0.38;
-        groundMat.color.setHex(0x26352e);
-        bankMat.color.setHex(0x303c36);
-        mountainMat.color.setHex(0x586874);
+        rimLight.intensity = 0.36;
+        groundMat.color.setHex(0x31423a);
+        bankMat.color.setHex(0x394640);
+        mountainMat.color.setHex(0x5e6e7a);
         distantRangeMat.color.setHex(0x2b394d);
         concreteMat.color.setHex(0x68727e);
         rockMat.color.setHex(0x626b74);
         bushMat.color.setHex(0x4a6054);
-        treeFoliageMat.color.setHex(0x4a6054);
+        treeFoliageMat.color.setHex(0x5a7064);
         lakeMat.color.setHex(0x203448);
-        roadMat.roughness = 0.90;
+        roadMat.roughness = 0.86;
         roadMat.metalness = 0.05;
-        roadMat.envMapIntensity = 0.24;
+        roadMat.envMapIntensity = 0.28;
         roadMat.needsUpdate = true;
         lampMat.color.setHex(0xf4dfb4);
-        moonGroup.visible = true;
-        stars.visible = true;
+        moonGroup.visible = !hasRealHdri;
+        stars.visible = !hasRealHdri;
         cityLights.visible = true;
         nightLampsGroup.visible = true;
         overlookNightGroup.visible = true;
         sunGroup.visible = false;
-        renderer.toneMappingExposure = 1.06;
+        renderer.toneMappingExposure = 1.04;
       }
 
       fog.color.copy(baseFogColor);
@@ -2316,6 +2589,7 @@ class Racer {
     this.name = name;
     this.color = color;
     this.isPlayer = isPlayer;
+    this.isPolice = Boolean(CAR_ROSTER[id] && CAR_ROSTER[id].isPolice);
     this.laneOffset = laneOffset;
     this.skill = skill;
     this.driftStyle = driftStyle;
@@ -2328,6 +2602,12 @@ class Racer {
 
     // Exact 2D Oriented Bounding Box half-dimensions matching each car's scaled 3D chassis
     const footprint = {
+      f458_red: { halfL: 2.26, halfW: 1.00 },
+      f458_white: { halfL: 2.26, halfW: 1.00 },
+      f458_blue: { halfL: 2.26, halfW: 1.00 },
+      f458_silver: { halfL: 2.26, halfW: 1.00 },
+      f458_gold: { halfL: 2.26, halfW: 1.00 },
+      police_458: { halfL: 2.26, halfW: 1.00 },
       ae86: { halfL: 2.20, halfW: 0.98 },
       fd3s: { halfL: 2.24, halfW: 1.02 },
       fc3s: { halfL: 2.24, halfW: 1.00 },
@@ -2336,7 +2616,7 @@ class Racer {
       r35: { halfL: 2.31, halfW: 1.05 },
       a110: { halfL: 2.18, halfW: 1.00 },
       cayman: { halfL: 2.24, halfW: 1.02 },
-    }[id] || { halfL: 2.22, halfW: 1.00 };
+    }[id] || { halfL: 2.24, halfW: 1.00 };
     this.halfL = footprint.halfL * CAR_SCALE;
     this.halfW = footprint.halfW * CAR_SCALE;
 
@@ -2516,6 +2796,20 @@ class Racer {
       }
     }
 
+    // SCPD Police Interceptor actively shadows the player's lane when pursuing nearby!
+    if (this.isPolice && allRacers) {
+      const pCar = allRacers.find((c) => c.isPlayer);
+      if (pCar) {
+        const dx = pCar.x - this.x;
+        const dz = pCar.z - this.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 5.0 && dist < 48.0) {
+          const pLat = (pCar.x - curP.x) * curR.x + (pCar.z - curP.z) * curR.z;
+          targetLat = targetLat * 0.45 + pLat * 0.55;
+        }
+      }
+    }
+
     targetLat = clamp(targetLat, -(halfW - 2.6), halfW - 2.6);
 
     const tx = targetP.x + targetR.x * targetLat;
@@ -2532,9 +2826,11 @@ class Racer {
       steer = clamp(steer + Math.sign(lat) * wallRatio * 0.65, -1, 1);
     }
 
-    // Subtle competitive rubber-banding
+    // Subtle competitive rubber-banding (stronger Hot Pursuit catch-up for SCPD Police Interceptor!)
     const gap = playerProgress - this.totalProgress;
-    const rubberBand = clamp(1.0 + gap * 0.0022, 0.91, 1.10);
+    const rubberBand = this.isPolice
+      ? clamp(1.04 + gap * 0.0052, 0.94, 1.18)
+      : clamp(1.0 + gap * 0.0022, 0.91, 1.10);
 
     // Target speed from gravity-aware curvature/braking profile
     const n = this.track.n;
@@ -2883,12 +3179,17 @@ class Racer {
       pivot.rotation.y = this.steerAngle;
     }
 
-    // Spin all 4 wheels proportional to forward velocity
+    // Spin all 4 wheels proportional to forward velocity (honoring GLB spinDir!)
     if (dt > 0 && this.visual.wheelSpins) {
-      const spinDelta = (forwardVel / 0.34) * dt;
+      const spinDelta = (forwardVel / 0.34) * dt * (this.visual.spinDir || 1);
       for (const spinGroup of this.visual.wheelSpins) {
         spinGroup.rotation.x += spinDelta;
       }
+    }
+
+    // Animate SCPD Police Interceptor flashing red/blue LED roof lightbar!
+    if (this.visual.updateLightbar) {
+      this.visual.updateLightbar(performance.now() * 0.001);
     }
 
     // Drift-exit & Nitrous exhaust afterfire cones
@@ -2937,6 +3238,7 @@ class TrafficCar {
     this.speed = this.cruiseSpeed;
     this.bumpLat = 0;
     this.bumpTimer = 0;
+    this.nearMissCooldown = 0;
     this.syncFromTrack(0);
   }
 
@@ -2997,6 +3299,9 @@ class TrafficCar {
     if (this.bumpTimer > 0) {
       this.bumpTimer = Math.max(0, this.bumpTimer - dt);
     }
+    if (this.nearMissCooldown > 0) {
+      this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
+    }
     this.bumpLat *= Math.exp(-2.4 * dt);
 
     let targetSpeed = this.bumpTimer > 0 ? this.cruiseSpeed * 0.45 : this.cruiseSpeed;
@@ -3043,10 +3348,11 @@ function triggerCameraShake(amount) {
 }
 
 function computeGearRpm(speedMetersPerSec) {
-  const kmh = Math.round(speedMetersPerSec * 3.25);
-  const gear = kmh < 35 ? 1 : kmh < 72 ? 2 : kmh < 112 ? 3 : kmh < 150 ? 4 : 5;
-  const gearMin = [0, 0, 32, 68, 108, 145][gear];
-  const gearMax = [0, 38, 76, 118, 156, 195][gear];
+  // NFS Hot Pursuit exotic 6-speed gearbox scale (~255 km/h normal, ~315 km/h on N2O)
+  const kmh = Math.round(speedMetersPerSec * 4.15);
+  const gear = kmh < 54 ? 1 : kmh < 102 ? 2 : kmh < 152 ? 3 : kmh < 204 ? 4 : kmh < 254 ? 5 : 6;
+  const gearMin = [0, 0, 48, 96, 146, 198, 248][gear];
+  const gearMax = [0, 58, 108, 158, 210, 262, 330][gear];
   const rpmNorm = clamp((kmh - gearMin) / (gearMax - gearMin), 0.12, 1.0);
   return { kmh, gear, rpmNorm };
 }
@@ -3320,14 +3626,34 @@ function setupInput() {
   if (BTN_THEME_NIGHT) {
     BTN_THEME_NIGHT.addEventListener('click', () => setSkyTheme('night'));
   }
+  if (BTN_PURSUIT) {
+    BTN_PURSUIT.addEventListener('click', () => {
+      policeEnabled = !policeEnabled;
+      BTN_PURSUIT.classList.toggle('active', policeEnabled);
+      BTN_PURSUIT.textContent = policeEnabled ? 'POLICE ON' : 'POLICE OFF';
+      if (track && scene && raceState !== 'racing') {
+        spawnRacersForCar(selectedCarId);
+        drawMinimap();
+      }
+    });
+  }
 
   START_BTN.addEventListener('click', startRace);
 }
 
-// Build a mixed 5-rival grid featuring iconic cars from BOTH Initial D & MF Ghost (excluding the player's chosen car)
+// Build an exciting 5-rival Hot Pursuit × Touge grid (Real GLB Exotics + SCPD Police Interceptor + JDM Legends)
 function getActiveRivalConfigs(playerCarId = selectedCarId) {
-  const priorityOrder = ['gt86', 'fd3s', 'r35', 'fc3s', 'a110', 'r32', 'cayman', 'ae86'];
-  const picked = priorityOrder.filter((id) => id !== playerCarId).slice(0, 5);
+  const priorityOrder = ['f458_white', 'f458_blue', 'f458_red', 'gt86', 'fd3s', 'f458_silver', 'ae86', 'r35'];
+  const picked = [];
+  if (policeEnabled && playerCarId !== 'police_458') {
+    picked.push('police_458');
+  }
+  for (const id of priorityOrder) {
+    if (picked.length >= 5) break;
+    if (id !== playerCarId && !picked.includes(id)) {
+      picked.push(id);
+    }
+  }
   const gridSlots = [
     { startIndex: 4,  laneOffset: -3.6 },
     { startIndex: 6,  laneOffset:  3.6 },
@@ -3394,7 +3720,7 @@ function spawnRacersForCar(carId = selectedCarId) {
   }
   racers = [];
 
-  const spec = CAR_ROSTER[carId] || CAR_ROSTER.ae86;
+  const spec = CAR_ROSTER[carId] || CAR_ROSTER.f458_red;
   const driverLabel = (DRIVER_INPUT && DRIVER_INPUT.value.trim()) || spec.driver;
   const playerCfg = {
     id: spec.id,
@@ -3463,7 +3789,7 @@ function cycleSkyTheme() {
 }
 
 function selectCar(carId) {
-  const spec = CAR_ROSTER[carId] || CAR_ROSTER.ae86;
+  const spec = CAR_ROSTER[carId] || CAR_ROSTER.f458_red;
   selectedCarId = spec.id;
   gameMode = spec.series;
 
@@ -3472,19 +3798,19 @@ function selectCar(carId) {
   }
 
   if (OVERLAY_BADGE) {
-    OVERLAY_BADGE.textContent = 'INITIAL D × MF GHOST • STREET RACE';
+    OVERLAY_BADGE.textContent = 'HOT PURSUIT × TOUGE • OPEN ROAD';
   }
   if (OVERLAY_TITLE && raceState !== 'finished') {
-    OVERLAY_TITLE.textContent = 'AKINA × HAKONE';
+    OVERLAY_TITLE.textContent = 'AKINA PURSUIT';
   }
   if (OVERLAY_SUBTITLE && raceState !== 'finished') {
-    OVERLAY_SUBTITLE.innerHTML = `<strong>${spec.label}</strong> vs. Initial D &amp; MF Ghost rivals across 2 uphill &amp; downhill laps with live mountain street traffic.`;
+    OVERLAY_SUBTITLE.innerHTML = `<strong>${spec.label}</strong> vs. exotic supercars, Touge legends &amp; SCPD pursuit across mountain highway traffic.`;
   }
   if (MINIMAP_LABEL) {
-    MINIMAP_LABEL.textContent = 'AKINA × HAKONE PASS';
+    MINIMAP_LABEL.textContent = 'AKINA PURSUIT PASS';
   }
   if (START_BTN) {
-    START_BTN.textContent = 'START STREET RACE';
+    START_BTN.textContent = 'START PURSUIT RACE';
   }
 
   // Update default driver name if the user hasn't customized it
@@ -3511,6 +3837,7 @@ function startRace() {
   audio.init();
   effects.clearSkids();
   raceTime = 0;
+  actionPillTimer = 0;
   raceState = 'racing';
 
   // Ensure racers match the selected car & live driver name, and reset traffic cleanly
@@ -4243,12 +4570,13 @@ function drawMinimap() {
     ctx.fill();
   }
 
-  // Rival blips
+  // Rival blips (SCPD Police Interceptor flashes red/blue on GPS minimap!)
+  const policeBlink = Math.floor(performance.now() / 220) % 2 === 0;
   for (const car of racers) {
     if (car.isPlayer) continue;
     ctx.beginPath();
-    ctx.arc(mapX(car.x), mapY(car.z), 3.3, 0, Math.PI * 2);
-    ctx.fillStyle = car.color;
+    ctx.arc(mapX(car.x), mapY(car.z), car.isPolice ? 3.9 : 3.3, 0, Math.PI * 2);
+    ctx.fillStyle = car.isPolice ? (policeBlink ? '#eb4c58' : '#4a98f5') : car.color;
     ctx.fill();
     ctx.strokeStyle = 'rgba(18, 22, 30, 0.65)';
     ctx.lineWidth = 1.0;
@@ -4419,7 +4747,17 @@ function updateHUD() {
   if (BAR_BRAKE) BAR_BRAKE.style.width = `${player.ctrl.brake * 100}%`;
   if (BAR_DRIFT) BAR_DRIFT.style.width = player.ctrl.drift || player.isDrifting ? '100%' : '0%';
   if (BAR_NOS) BAR_NOS.style.width = `${clamp(player.nos, 0, 100)}%`;
-  if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
+  if (NOS_VIGNETTE) NOS_VIGNETTE.classList.toggle('active', Boolean(player.nosActive));
+
+  if (ACTION_PILL && ACTION_PILL_TEXT && ACTION_PILL_BONUS) {
+    if (actionPillTimer > 0 && actionPillLabel) {
+      ACTION_PILL.classList.remove('hidden');
+      ACTION_PILL_TEXT.textContent = actionPillLabel;
+      ACTION_PILL_BONUS.textContent = actionPillSub;
+    } else {
+      ACTION_PILL.classList.add('hidden');
+    }
+  }
 
   // 12-LED Progressive Shift Light Bar (soft sage -> honey -> rose)
   if (SHIFT_LED_ELS.length === 12) {
@@ -4491,13 +4829,13 @@ function updateHUD() {
   // Handle Race Finish
   if (player.finished && raceState === 'racing') {
     raceState = 'finished';
-    const spec = CAR_ROSTER[selectedCarId] || CAR_ROSTER.ae86;
+    const spec = CAR_ROSTER[selectedCarId] || CAR_ROSTER.f458_red;
     const finalScore = Math.floor(player.totalDriftScore);
     const rawName = DRIVER_INPUT.value.trim() || spec.driver;
     const driverName = rawName.includes('[') ? rawName : `${rawName} [${spec.id.toUpperCase()}]`;
 
     OVERLAY_TITLE.textContent = 'RACE COMPLETE';
-    OVERLAY_SUBTITLE.textContent = `Finished ${ordinal(pos)} driving ${spec.label} on Akina × Hakone Pass.`;
+    OVERLAY_SUBTITLE.textContent = `Finished ${ordinal(pos)} driving ${spec.label} on Akina Pursuit Pass.`;
     SUM_POS.textContent = ordinal(pos);
     SUM_TIME.textContent = formatTime(player.finishTime);
     SUM_DRIFT.textContent = finalScore.toLocaleString();
@@ -4506,6 +4844,79 @@ function updateHUD() {
     OVERLAY.classList.remove('hidden');
 
     submitScore(driverName, finalScore, player.finishTime, pos);
+  }
+}
+
+function showActionPill(label, bonus, duration = 1.5, priority = false) {
+  if (!priority && actionPillTimer > 0.35 && actionPillLabel === 'NEAR MISS') return;
+  actionPillLabel = label;
+  actionPillSub = bonus;
+  actionPillTimer = Math.max(actionPillTimer, duration);
+}
+
+// Core NFS: Hot Pursuit gameplay loop — Near-Miss (+N2O + Doppler whoosh), Oncoming Lane, Slipstream & SCPD Siren!
+function updateHotPursuitMechanics(dt) {
+  if (!player || !track) return;
+  if (actionPillTimer > 0) {
+    actionPillTimer = Math.max(0, actionPillTimer - dt);
+  }
+
+  // 1. High-Speed Traffic Near-Miss (+14% N2O + Doppler pass-by air whoosh!)
+  if (player.speed > 26) {
+    for (const tCar of trafficCars) {
+      if (tCar.nearMissCooldown > 0 || tCar.bumpTimer > 0.8) continue;
+      const dist = Math.hypot(tCar.x - player.x, tCar.z - player.z);
+      if (dist > 2.3 && dist < 5.0) {
+        tCar.nearMissCooldown = 2.6;
+        player.nos = Math.min(100, player.nos + 14);
+        player.totalDriftScore += 250;
+        const relSpd = Math.hypot(player.vx - tCar.vx, player.vz - tCar.vz);
+        if (audio.playTrafficWhoosh) {
+          audio.playTrafficWhoosh(relSpd, soundEnabled);
+        }
+        showActionPill('NEAR MISS', '+14% N2O', 1.65, true);
+      }
+    }
+  }
+
+  // 2. Oncoming Lane Risk Bonus (+9% N2O/sec when charging down the left lane at speed)
+  const closest = track.findClosest(player.x, player.z, player.trackIndex);
+  if (closest.lateral < -0.9 && player.speed > 30) {
+    player.nos = Math.min(100, player.nos + 9.0 * dt);
+    showActionPill('ONCOMING', '+N2O', 0.32, false);
+  }
+
+  // 3. Slipstream Aerodynamic Draft behind rivals (+8% N2O/sec + gentle forward tow)
+  if (player.speed > 28) {
+    const fx = Math.sin(player.heading);
+    const fz = Math.cos(player.heading);
+    const rx = -fz;
+    const rz = fx;
+    for (const rival of racers) {
+      if (rival.isPlayer) continue;
+      const dx = rival.x - player.x;
+      const dz = rival.z - player.z;
+      const along = dx * fx + dz * fz;
+      const dLat = Math.abs(dx * rx + dz * rz);
+      if (along > 5.0 && along < 26.0 && dLat < 2.2) {
+        player.nos = Math.min(100, player.nos + 8.0 * dt);
+        player.vx += fx * 2.6 * dt;
+        player.vz += fz * 2.6 * dt;
+        showActionPill('SLIPSTREAM', '+N2O', 0.32, false);
+        break;
+      }
+    }
+  }
+
+  // 4. Subtle distance-attenuated SCPD Police Interceptor siren when pursuing nearby
+  let sirenProx = 0;
+  for (const car of racers) {
+    if (car.isPlayer || !car.isPolice) continue;
+    const d = Math.hypot(car.x - player.x, car.z - player.z);
+    sirenProx = Math.max(sirenProx, clamp(1 - d / 78, 0, 1));
+  }
+  if (audio.updateSiren) {
+    audio.updateSiren(sirenProx, soundEnabled);
   }
 }
 
@@ -4531,6 +4942,7 @@ function animate(timestamp) {
       car.update(dt, playerInput, effects, raceTime, player.totalProgress, racers, trafficCars);
     }
     resolveCarCollisions();
+    updateHotPursuitMechanics(dt);
     effects.update(dt);
     updateHUD();
 
@@ -4558,12 +4970,21 @@ function animate(timestamp) {
       cameraMode === 1
     );
   } else {
-    // Keep civilian street traffic gently cruising in the background menu showcase!
+    // Keep civilian street traffic cruising & SCPD lightbar softly pulsing in the showcase!
     for (const tCar of trafficCars) {
       tCar.update(dt, trafficCars);
     }
+    const nowSec = performance.now() * 0.001;
+    for (const car of racers) {
+      if (car.visual && car.visual.updateLightbar) {
+        car.visual.updateLightbar(nowSec);
+      }
+    }
     if (envCtrl && envCtrl.updateDeathAreaFog) {
       envCtrl.updateDeathAreaFog(0.0, dt);
+    }
+    if (audio.updateSiren) {
+      audio.updateSiren(0, false);
     }
     audio.update(0, 1, 0, false, 0, false, false, soundEnabled, 0.08, false);
   }
@@ -4617,7 +5038,7 @@ async function init() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
+  renderer.toneMappingExposure = 0.94;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   CONTAINER.appendChild(renderer.domElement);
 
@@ -4628,12 +5049,15 @@ async function init() {
     resizeSpeedCanvas();
   });
 
+  // Preload Draco-compressed high-poly GLB supercar model before spawning the showcase grid!
+  await preloadCarAssets();
+
   envCtrl = buildEnvironment(scene, track, renderer);
   effects = new DriftEffects(scene);
 
-  // Start in soft Daytime Akina × Hakone unified street race showcase with live road traffic
+  // Start in soft Daytime Akina Pursuit showcase with real GLB 458 Italia GT, SCPD Interceptor & live traffic
   spawnTraffic();
-  selectCar('ae86');
+  selectCar('f458_red');
   setSkyTheme('day');
 
   lastTimestamp = performance.now();

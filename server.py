@@ -244,6 +244,16 @@ def save_leaderboard_entry(entry):
 
 
 class DriftGameHandler(SimpleHTTPRequestHandler):
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".js": "application/javascript",
+        ".mjs": "application/javascript",
+        ".wasm": "application/wasm",
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json",
+        ".hdr": "application/octet-stream",
+    }
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
 

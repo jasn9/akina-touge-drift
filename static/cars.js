@@ -1,12 +1,47 @@
 import * as THREE from './vendor/three.module.min.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { DRACOLoader } from './vendor/DRACOLoader.js';
 
 // ============================================================================
-// Sculpted 3D Initial D × Need for Speed Car Models (AE86, FD3S, FC3S, BNR32)
-// True multi-station lofted bodies with automotive tumblehome, flared haunches,
-// tapered noses/tails, recessed rear diffusers, glowing taillight bloom,
-// brake rotors/calipers, and canon Initial D liveries & Gunma plates.
+// High-Poly GLB Exotic Supercars (Ferrari 458 Italia / SCPD Police Interceptor)
+// + Sculpted 3D Initial D × MF Ghost Cars & Everyday Japanese Street Traffic
 // Coordinate convention: +Z = Front, -Z = Rear, +Y = Up, +X = Left, -X = Right
 // ============================================================================
+
+let ferrariTemplate = null;
+let ferrariLoadPromise = null;
+
+export function preloadCarAssets() {
+  if (ferrariTemplate) return Promise.resolve(true);
+  if (ferrariLoadPromise) return ferrariLoadPromise;
+
+  ferrariLoadPromise = new Promise((resolve) => {
+    try {
+      const draco = new DRACOLoader();
+      draco.setDecoderPath('./static/vendor/draco/');
+      draco.setDecoderConfig({ type: 'wasm' });
+
+      const loader = new GLTFLoader();
+      loader.setDRACOLoader(draco);
+      loader.load(
+        './static/assets/models/ferrari.glb',
+        (gltf) => {
+          ferrariTemplate = gltf.scene;
+          resolve(true);
+        },
+        undefined,
+        (err) => {
+          console.warn('GLB car preload failed, using procedural fallback:', err);
+          resolve(false);
+        }
+      );
+    } catch (err) {
+      console.warn('GLB loader init failed, using procedural fallback:', err);
+      resolve(false);
+    }
+  });
+  return ferrariLoadPromise;
+}
 
 const CJK_SANS = '"Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif';
 const CJK_SERIF = '"Noto Serif CJK JP", "Hiragino Mincho ProN", "Yu Mincho", serif';
@@ -2379,8 +2414,237 @@ function addNfsExteriorDetails(tiltGroup, modelId) {
 }
 
 // ============================================================================
+// High-Poly Draco GLB Exotic Supercars & SCPD Police Interceptor (Ferrari 458)
+// Real CAD-sculpted mesh with HDRI clearcoat paint, transparent glass interior,
+// spinning & steering real GLB wheels inside sculpted arches, brake glow & N2O!
+// ============================================================================
+const EXOTIC_GLB_SPECS = {
+  f458_red:    { body: 0xb82e38, rim: 0xc8d0da, trim: 0x1a1e26, caliper: 0xd8b24c, glass: 0x1e2838, isPolice: false },
+  f458_white:  { body: 0xe6eaf0, rim: 0x353c48, trim: 0x191d24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false },
+  f458_blue:   { body: 0x3466a8, rim: 0xd2dae4, trim: 0x181c24, caliper: 0xd8b24c, glass: 0x1a2434, isPolice: false },
+  f458_silver: { body: 0xb4bec9, rim: 0x2e3440, trim: 0x181c24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false },
+  f458_gold:   { body: 0xd8b252, rim: 0x3a3630, trim: 0x191d24, caliper: 0x252b34, glass: 0x1a2434, isPolice: false },
+  police_458:  { body: 0x1c212b, rim: 0xc8d0da, trim: 0x151920, caliper: 0x4288e6, glass: 0x141c28, isPolice: true  },
+};
+
+function buildExoticGlbCar(tiltGroup, root, spec) {
+  const carClone = ferrariTemplate.clone(true);
+
+  // ferrari.glb faces -Z natively; rotate PI around Y so nose faces +Z cleanly!
+  const modelWrap = new THREE.Group();
+  modelWrap.rotation.y = Math.PI;
+  modelWrap.position.y = 0.01;
+  modelWrap.add(carClone);
+  tiltGroup.add(modelWrap);
+
+  const bodyPaintMat = new THREE.MeshPhysicalMaterial({
+    color: spec.body,
+    metalness: spec.isPolice ? 0.45 : 0.32,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.35,
+  });
+
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: spec.rim,
+    metalness: 0.78,
+    roughness: 0.24,
+    envMapIntensity: 1.25,
+  });
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: spec.glass,
+    metalness: 0.22,
+    roughness: 0.06,
+    transparent: true,
+    opacity: 0.62,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.55,
+  });
+
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: 0xa62632,
+    emissive: new THREE.Color(0x881420),
+    emissiveIntensity: 0.65,
+    roughness: 0.22,
+    metalness: 0.15,
+  });
+
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: spec.trim,
+    roughness: 0.48,
+    metalness: 0.28,
+    envMapIntensity: 0.85,
+  });
+
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1e24,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f8ff,
+    emissive: new THREE.Color(0xeef5ff),
+    emissiveIntensity: 0.9,
+    roughness: 0.12,
+  });
+
+  carClone.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mName = (obj.material.name || '').toLowerCase();
+    const nName = (obj.name || '').toLowerCase();
+    if (mName.includes('body_color') || nName === 'body') {
+      obj.material = bodyPaintMat;
+    } else if (mName.includes('glass_gray') || nName === 'glass') {
+      obj.material = glassMat;
+    } else if (mName.includes('taillight') || nName === 'lights_red') {
+      obj.material = tailMat;
+    } else if (mName.includes('projector') || nName === 'lights' || nName === 'leds') {
+      obj.material = headMat;
+    } else if (mName.includes('tire') || nName === 'tire') {
+      obj.material = tireMat;
+    } else if (nName.startsWith('rim_') || mName.includes('metal_chrome') || mName.includes('metal_gray')) {
+      obj.material = rimMat;
+    } else if (mName.includes('carbon') || mName.includes('plastic_gray') || nName === 'trim') {
+      obj.material = trimMat;
+    }
+  });
+
+  // Extract the 4 real GLB wheel nodes and wrap front wheels in steering pivots at their exact hub positions!
+  const frontPivots = [];
+  const wheelSpins = [];
+  for (const wName of ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']) {
+    const wNode = carClone.getObjectByName(wName);
+    if (!wNode) continue;
+    const isFront = wName === 'wheel_fl' || wName === 'wheel_fr';
+    if (isFront && wNode.parent) {
+      const steerPivot = new THREE.Group();
+      steerPivot.position.copy(wNode.position);
+      wNode.parent.add(steerPivot);
+      wNode.position.set(0, 0, 0);
+      steerPivot.add(wNode);
+      frontPivots.push(steerPivot);
+    }
+    wheelSpins.push(wNode);
+  }
+
+  // Sleek NFS Hot Pursuit blue-white Nitrous jets aligned directly to the 458's real triple center exhausts!
+  const boostFlames = [];
+  const nosOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x4ca6ff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const nosCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xeaf6ff,
+    transparent: true,
+    opacity: 0.90,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (const ex of [-0.085, 0, 0.085]) {
+    const flameGroup = new THREE.Group();
+    flameGroup.position.set(ex, 0.31, -2.25);
+    flameGroup.visible = false;
+
+    const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.34, 8), nosOuterMat);
+    outerCone.rotation.x = -Math.PI / 2;
+    outerCone.position.z = -0.17;
+    flameGroup.add(outerCone);
+
+    const coreCone = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.20, 8), nosCoreMat);
+    coreCone.rotation.x = -Math.PI / 2;
+    coreCone.position.z = -0.10;
+    flameGroup.add(coreCone);
+
+    tiltGroup.add(flameGroup);
+    boostFlames.push(flameGroup);
+  }
+
+  // Optional SCPD Police Interceptor aerodynamic roof LED lightbar!
+  let policeLightbar = null;
+  if (spec.isPolice) {
+    const barGroup = new THREE.Group();
+    barGroup.position.set(0, 1.21, -0.14);
+
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.32, metalness: 0.55 });
+    const redLedMat = new THREE.MeshBasicMaterial({ color: 0xe83848 });
+    const blueLedMat = new THREE.MeshBasicMaterial({ color: 0x3888f0 });
+    const whiteLedMat = new THREE.MeshBasicMaterial({ color: 0xf0f4f8 });
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.055, 0.20), housingMat);
+    barGroup.add(base);
+
+    const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.078, 0.19), redLedMat);
+    redPod.position.set(-0.26, 0.025, 0);
+    const centerPod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.074, 0.18), whiteLedMat);
+    centerPod.position.set(0, 0.024, 0);
+    const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.078, 0.19), blueLedMat);
+    bluePod.position.set(0.26, 0.025, 0);
+    barGroup.add(redPod, centerPod, bluePod);
+
+    // Subtle soft atmospheric lightbar halos (visible at distance so you spot the SCPD Interceptor!)
+    const glowTex = createRadialGlowTexture();
+    const redGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xff3a4c,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const blueGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x3b8eff,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const redSprite = new THREE.Sprite(redGlowMat);
+    redSprite.position.set(-0.28, 0.06, 0);
+    redSprite.scale.set(0.95, 0.52, 1);
+    const blueSprite = new THREE.Sprite(blueGlowMat);
+    blueSprite.position.set(0.28, 0.06, 0);
+    blueSprite.scale.set(0.95, 0.52, 1);
+    barGroup.add(redSprite, blueSprite);
+
+    tiltGroup.add(barGroup);
+    policeLightbar = { redLedMat, blueLedMat, redGlowMat, blueGlowMat };
+  }
+
+  return {
+    tailMat,
+    frontPivots,
+    wheelSpins,
+    spinDir: -1, // GLB rotated PI on Y -> negative X spin rolls forward
+    boostFlames,
+    setBrakeLights(active) {
+      tailMat.color.setHex(active ? 0xe83644 : 0x9c2430);
+      tailMat.emissive.setHex(active ? 0xe82436 : 0x6e101a);
+      tailMat.emissiveIntensity = active ? 1.85 : 0.55;
+    },
+    updateLightbar(timeSec) {
+      if (!policeLightbar) return;
+      const phase = Math.floor(timeSec * 8.5) % 4;
+      const redOn = phase === 0 || phase === 1;
+      const blueOn = phase === 2 || phase === 3;
+      policeLightbar.redLedMat.color.setHex(redOn ? 0xff3b4e : 0x4a161e);
+      policeLightbar.blueLedMat.color.setHex(blueOn ? 0x3c92ff : 0x162b4a);
+      policeLightbar.redGlowMat.opacity = redOn ? 0.72 : 0.08;
+      policeLightbar.blueGlowMat.opacity = blueOn ? 0.72 : 0.08;
+    },
+  };
+}
+
+// ============================================================================
 // Public Factory: createInitialDCar(modelId, { isPlayer })
-// Supports both Initial D (ae86, fd3s, fc3s, r32) & MF Ghost (gt86, r35, a110, cayman)!
+// Supports High-Poly GLB Exotics (f458_*, police_458) + Initial D & MF Ghost!
 // ============================================================================
 export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const root = new THREE.Group();
@@ -2390,44 +2654,58 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
 
   const { setNightLights: setGroundNightLights } = addGroundLighting(root, modelId, isPlayer);
 
+  const exoticSpec = EXOTIC_GLB_SPECS[modelId];
   let parts;
-  switch (modelId) {
-    case 'fd3s':
-      parts = buildFD3S(tiltGroup, root);
-      break;
-    case 'fc3s':
-      parts = buildFC3S(tiltGroup, root);
-      break;
-    case 'r32':
-      parts = buildR32(tiltGroup, root);
-      break;
-    case 'gt86':
-      parts = buildGT86(tiltGroup, root);
-      break;
-    case 'r35':
-      parts = buildR35(tiltGroup, root);
-      break;
-    case 'a110':
-      parts = buildA110(tiltGroup, root);
-      break;
-    case 'cayman':
-      parts = buildCayman(tiltGroup, root);
-      break;
-    case 'ae86':
-    default:
-      parts = buildAE86(tiltGroup, root);
-      break;
+  let isGlb = false;
+
+  if (exoticSpec && ferrariTemplate) {
+    parts = buildExoticGlbCar(tiltGroup, root, exoticSpec);
+    isGlb = true;
+  } else {
+    switch (modelId) {
+      case 'fd3s':
+        parts = buildFD3S(tiltGroup, root);
+        break;
+      case 'fc3s':
+        parts = buildFC3S(tiltGroup, root);
+        break;
+      case 'r32':
+        parts = buildR32(tiltGroup, root);
+        break;
+      case 'gt86':
+      case 'f458_red':
+      case 'f458_white':
+      case 'f458_blue':
+      case 'f458_silver':
+      case 'f458_gold':
+      case 'police_458':
+        parts = buildGT86(tiltGroup, root);
+        break;
+      case 'r35':
+        parts = buildR35(tiltGroup, root);
+        break;
+      case 'a110':
+        parts = buildA110(tiltGroup, root);
+        break;
+      case 'cayman':
+        parts = buildCayman(tiltGroup, root);
+        break;
+      case 'ae86':
+      default:
+        parts = buildAE86(tiltGroup, root);
+        break;
+    }
   }
 
-  const nfsDetails = addNfsExteriorDetails(tiltGroup, modelId);
+  const nfsDetails = isGlb ? { setBrakeActive() {} } : addNfsExteriorDetails(tiltGroup, modelId);
 
   // Locate rear license plate lamp strip so it glows crisply at sunset/night
   const plateLampStrip = tiltGroup.getObjectByName('plateLampStrip');
 
-  // Enable real-time directional shadows on opaque chassis & wheel meshes for grounded GTA/NFS realism
+  // Enable real-time directional shadows on opaque meshes (skip heavy AI GLB shadow pass for smooth mobile FPS; contact shadows stay active!)
   root.traverse((obj) => {
     if (obj.isMesh && obj.material && !obj.material.transparent) {
-      obj.castShadow = true;
+      obj.castShadow = !isGlb || isPlayer;
       obj.receiveShadow = true;
     }
   });
@@ -2438,7 +2716,9 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
     tailMat: parts.tailMat,
     frontPivots: parts.frontPivots,
     wheelSpins: parts.wheelSpins,
+    spinDir: parts.spinDir || 1,
     boostFlames: parts.boostFlames,
+    updateLightbar: parts.updateLightbar || null,
     setNightLights(mode) {
       setGroundNightLights(mode);
       if (plateLampStrip) {

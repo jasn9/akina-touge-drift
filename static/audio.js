@@ -44,12 +44,15 @@ export class TougeAudio {
     this.downshiftBlipTimer = 0;
     this.lastImpactTime = 0;
     this.lastPopTime = 0;
-    this.engineProfile = 0; // 0 = AE86 4A-GE, 1 = GT86 FA20 Boxer
+    this.lastWhooshTime = 0;
+    this.sirenOsc = null;
+    this.sirenGain = null;
+    this.engineProfile = 2; // 0 = AE86 4A-GE, 1 = GT86 FA20 Boxer, 2 = Exotic Flat-Plane V8
     this.smoothedRpm = 1000;
   }
 
   setEngineProfile(mode) {
-    this.engineProfile = mode === 'mfg' ? 1 : 0;
+    this.engineProfile = mode === 'exotic' ? 2 : mode === 'mfg' ? 1 : 0;
   }
 
   createSilencerImpulseResponse(ctx) {
@@ -382,8 +385,66 @@ export class TougeAudio {
     this.screechGain.connect(this.masterLimiter);
     screechSrc.start();
 
+    // ---- Subtle Distance-Attenuated SCPD Police Interceptor Siren ----
+    const sirenOsc = ctx.createOscillator();
+    sirenOsc.type = 'triangle';
+    sirenOsc.frequency.value = 660;
+    const sirenLP = ctx.createBiquadFilter();
+    sirenLP.type = 'lowpass';
+    sirenLP.frequency.value = 1450;
+    this.sirenGain = ctx.createGain();
+    this.sirenGain.gain.value = 0.0001;
+    sirenOsc.connect(sirenLP);
+    sirenLP.connect(this.sirenGain);
+    this.sirenGain.connect(this.masterLimiter);
+    sirenOsc.start();
+    this.sirenOsc = sirenOsc;
+
     this.ready = true;
     this.initializing = false;
+  }
+
+  // Signature NFS: Hot Pursuit high-speed Doppler air-whoosh when screaming past civilian traffic!
+  playTrafficWhoosh(relSpeed = 40, soundEnabled = true) {
+    if (!this.ctx || !this.ready || !soundEnabled || !this.pinkBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastWhooshTime < 0.24) return;
+    this.lastWhooshTime = now;
+
+    const intensity = clamp(relSpeed / 65, 0.35, 1.0);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(1450 * intensity + 450, now);
+    bp.frequency.exponentialRampToValueAtTime(175, now + 0.34);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.065);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterLimiter);
+    src.start(now);
+    src.stop(now + 0.38);
+  }
+
+  updateSiren(proximity = 0, soundEnabled = true) {
+    if (!this.ctx || !this.ready || !this.sirenOsc || !this.sirenGain) return;
+    const now = this.ctx.currentTime;
+    if (!soundEnabled || proximity <= 0.02) {
+      this.sirenGain.gain.setTargetAtTime(0.0001, now, 0.14);
+      return;
+    }
+    // Smooth European/Seacrest wail sweep (gentle volume so it enhances tension without straining ears)
+    const wail = 0.5 + 0.5 * Math.sin(now * 3.8);
+    const freq = 590 + wail * 330;
+    this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
+    this.sirenGain.gain.setTargetAtTime(clamp(proximity * 0.055, 0.0001, 0.058), now, 0.10);
   }
 
   playShiftPop(isUpshift = true) {
@@ -483,6 +544,7 @@ export class TougeAudio {
       this.windGain.gain.setTargetAtTime(0.0001, now, 0.08);
       this.nosGain.gain.setTargetAtTime(0.0001, now, 0.08);
       this.screechGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      if (this.sirenGain) this.sirenGain.gain.setTargetAtTime(0.0001, now, 0.08);
       if (this.tunnelSendGain) this.tunnelSendGain.gain.setTargetAtTime(0.0001, now, 0.08);
       return;
     }
