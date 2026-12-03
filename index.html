@@ -157,13 +157,70 @@
     </div>
   </div>
 
-  <!-- Soft Frosted Unified Start / Finish Menu Overlay -->
+  <!-- Cinematic Finish Line Crossing Banner (shown while car blasts past finish line) -->
+  <div id="finish-banner" class="finish-banner hidden" aria-live="polite">
+    <div id="finish-banner-tag" class="finish-banner-tag">FINISH</div>
+    <div id="finish-banner-pos" class="finish-banner-pos">1ST PLACE</div>
+    <div id="finish-banner-sub" class="finish-banner-sub">Crossing the line...</div>
+  </div>
+
+  <!-- Dedicated Post-Race Results Dashboard (asks user before going back to Main Screen) -->
+  <div id="finish-dashboard" class="finish-dashboard hidden" role="dialog" aria-label="Race Results Dashboard">
+    <div class="dashboard-card">
+      <div class="dash-header">
+        <div>
+          <div class="badge">RACE COMPLETE • AKINA PURSUIT PASS</div>
+          <h2 id="dash-pos-title" class="dash-title">1ST PLACE</h2>
+          <p id="dash-car-subtitle" class="dash-sub">458 Italia GT • Seacrest</p>
+        </div>
+        <div id="dash-rank-badge" class="dash-rank-badge">P1</div>
+      </div>
+
+      <div class="dash-stats-grid">
+        <div class="dash-stat">
+          <span class="label">FINISH TIME</span>
+          <strong id="dash-time" class="mono">00:00.00</strong>
+        </div>
+        <div class="dash-stat">
+          <span class="label">TOTAL SCORE</span>
+          <strong id="dash-score" class="mono">0</strong>
+        </div>
+        <div class="dash-stat">
+          <span class="label">TOP SPEED</span>
+          <strong id="dash-top-speed" class="mono">0 <small>KM/H</small></strong>
+        </div>
+        <div class="dash-stat">
+          <span class="label">NEAR MISSES</span>
+          <strong id="dash-near-misses" class="mono">0</strong>
+        </div>
+      </div>
+
+      <div class="dash-columns">
+        <div class="dash-section">
+          <div class="lb-title">FINAL STANDINGS</div>
+          <div id="dash-standings" class="dash-standings"></div>
+        </div>
+        <div class="dash-section">
+          <div class="lb-title">BEST RUNS</div>
+          <div id="dash-leaderboard" class="lb-list"></div>
+        </div>
+      </div>
+
+      <div class="dash-prompt">Ready for another run, or head back to the main screen?</div>
+      <div class="dash-actions">
+        <button type="button" id="btn-dash-replay" class="start-btn">RACE AGAIN</button>
+        <button type="button" id="btn-dash-menu" class="secondary-btn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Soft Frosted Unified Start Menu Overlay -->
   <div id="overlay" class="overlay">
     <div class="modal">
       <div id="overlay-badge" class="badge">HOT PURSUIT × TOUGE • OPEN ROAD</div>
       <h1 id="overlay-title">AKINA PURSUIT</h1>
       <p id="overlay-subtitle" class="subtitle">
-        <strong>458 Italia GT</strong> vs. Exotics, Initial D &amp; MF Ghost rivals through live street traffic &amp; SCPD pursuit.
+        <strong>458 Italia GT</strong> vs. high-poly 3D supercar rivals through random street traffic &amp; SCPD pursuit.
       </p>
 
       <div id="finish-summary" class="finish-summary hidden">
@@ -174,7 +231,7 @@
         </div>
       </div>
 
-      <!-- Unified Car Selector (Real High-Poly GLB Exotics + Initial D & MF Ghost) -->
+      <!-- Unified Car Selector (2 Distinct High-Poly GLB Supercars + Police + Touge Legends) -->
       <div class="selector-label">CHOOSE YOUR CAR</div>
       <div id="car-selector" class="car-selector" role="group" aria-label="Choose Your Car">
         <button type="button" class="car-btn active" data-car="f458_red">
@@ -184,18 +241,18 @@
             <span class="car-meta">Exotic V8 • 3D GLB</span>
           </span>
         </button>
-        <button type="button" class="car-btn" data-car="f458_white">
-          <span class="car-dot" style="background:#e6eaf0"></span>
+        <button type="button" class="car-btn" data-car="apex_silver">
+          <span class="car-dot" style="background:#c2ccd8"></span>
           <span class="car-info">
-            <span class="car-name">458 Speciale</span>
-            <span class="car-meta">Exotic V8 • 3D GLB</span>
+            <span class="car-name">Apex V10 Coupe</span>
+            <span class="car-meta">Hypercar • 3D GLB</span>
           </span>
         </button>
-        <button type="button" class="car-btn" data-car="f458_blue">
-          <span class="car-dot" style="background:#3466a8"></span>
+        <button type="button" class="car-btn" data-car="apex_cobalt">
+          <span class="car-dot" style="background:#2a5c9e"></span>
           <span class="car-info">
-            <span class="car-name">458 Alpine GT3</span>
-            <span class="car-meta">Exotic V8 • 3D GLB</span>
+            <span class="car-name">Apex GT-R Aero</span>
+            <span class="car-meta">GT Wing • 3D GLB</span>
           </span>
         </button>
         <button type="button" class="car-btn" data-car="police_458">
@@ -205,6 +262,20 @@
             <span class="car-meta">Police • 3D GLB</span>
           </span>
         </button>
+        <button type="button" class="car-btn" data-car="f458_white">
+          <span class="car-dot" style="background:#e6eaf0"></span>
+          <span class="car-info">
+            <span class="car-name">458 Speciale</span>
+            <span class="car-meta">Exotic V8 • 3D GLB</span>
+          </span>
+        </button>
+        <button type="button" class="car-btn" data-car="apex_gold">
+          <span class="car-dot" style="background:#c99c3c"></span>
+          <span class="car-info">
+            <span class="car-name">Apex Solar GT</span>
+            <span class="car-meta">Hypercar • 3D GLB</span>
+          </span>
+        </button>
         <button type="button" class="car-btn" data-car="ae86">
           <span class="car-dot" style="background:#e4e8ee"></span>
           <span class="car-info">
@@ -212,25 +283,11 @@
             <span class="car-meta">Initial D • Light</span>
           </span>
         </button>
-        <button type="button" class="car-btn" data-car="gt86">
-          <span class="car-dot" style="background:#b3343e"></span>
-          <span class="car-info">
-            <span class="car-name">#86 GT86</span>
-            <span class="car-meta">MF Ghost • Agile</span>
-          </span>
-        </button>
         <button type="button" class="car-btn" data-car="fd3s">
           <span class="car-dot" style="background:#deb94f"></span>
           <span class="car-info">
             <span class="car-name">RX-7 FD3S</span>
             <span class="car-meta">Initial D • Drift</span>
-          </span>
-        </button>
-        <button type="button" class="car-btn" data-car="r35">
-          <span class="car-dot" style="background:#d8dde6"></span>
-          <span class="car-info">
-            <span class="car-name">#9 GT-R NISMO</span>
-            <span class="car-meta">MF Ghost • Power</span>
           </span>
         </button>
       </div>
@@ -273,7 +330,7 @@
       <div class="leaderboard-box">
         <div class="lb-title">BEST RUNS</div>
         <div id="leaderboard-list" class="lb-list">Loading...</div>
-        <div class="credits-note">3D &amp; PBR Assets: Poly Haven (CC0) • Three.js (MIT)</div>
+        <div class="credits-note">3D &amp; PBR: Poly Haven (CC0) • Three.js (MIT) • Khronos (CC-BY)</div>
       </div>
     </div>
   </div>

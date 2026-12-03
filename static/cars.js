@@ -9,13 +9,14 @@ import { DRACOLoader } from './vendor/DRACOLoader.js';
 // ============================================================================
 
 let ferrariTemplate = null;
-let ferrariLoadPromise = null;
+let conceptTemplate = null;
+let carAssetsLoadPromise = null;
 
 export function preloadCarAssets() {
-  if (ferrariTemplate) return Promise.resolve(true);
-  if (ferrariLoadPromise) return ferrariLoadPromise;
+  if (ferrariTemplate && conceptTemplate) return Promise.resolve(true);
+  if (carAssetsLoadPromise) return carAssetsLoadPromise;
 
-  ferrariLoadPromise = new Promise((resolve) => {
+  carAssetsLoadPromise = new Promise((resolve) => {
     try {
       const draco = new DRACOLoader();
       draco.setDecoderPath('./static/vendor/draco/');
@@ -23,24 +24,34 @@ export function preloadCarAssets() {
 
       const loader = new GLTFLoader();
       loader.setDRACOLoader(draco);
-      loader.load(
-        './static/assets/models/ferrari.glb',
-        (gltf) => {
-          ferrariTemplate = gltf.scene;
-          resolve(true);
-        },
-        undefined,
-        (err) => {
-          console.warn('GLB car preload failed, using procedural fallback:', err);
-          resolve(false);
-        }
-      );
+
+      const loadOne = (url) =>
+        new Promise((res) => {
+          loader.load(
+            url,
+            (gltf) => res(gltf.scene),
+            undefined,
+            (err) => {
+              console.warn(`GLB preload failed for ${url}:`, err);
+              res(null);
+            }
+          );
+        });
+
+      Promise.all([
+        loadOne('./static/assets/models/ferrari.glb'),
+        loadOne('./static/assets/models/concept_gt.glb'),
+      ]).then(([ferrariScene, conceptScene]) => {
+        ferrariTemplate = ferrariScene;
+        conceptTemplate = conceptScene;
+        resolve(Boolean(ferrariTemplate || conceptTemplate));
+      });
     } catch (err) {
       console.warn('GLB loader init failed, using procedural fallback:', err);
       resolve(false);
     }
   });
-  return ferrariLoadPromise;
+  return carAssetsLoadPromise;
 }
 
 const CJK_SANS = '"Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif';
@@ -2419,12 +2430,12 @@ function addNfsExteriorDetails(tiltGroup, modelId) {
 // spinning & steering real GLB wheels inside sculpted arches, brake glow & N2O!
 // ============================================================================
 const EXOTIC_GLB_SPECS = {
-  f458_red:    { body: 0xb82e38, rim: 0xc8d0da, trim: 0x1a1e26, caliper: 0xd8b24c, glass: 0x1e2838, isPolice: false },
-  f458_white:  { body: 0xe6eaf0, rim: 0x353c48, trim: 0x191d24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false },
-  f458_blue:   { body: 0x3466a8, rim: 0xd2dae4, trim: 0x181c24, caliper: 0xd8b24c, glass: 0x1a2434, isPolice: false },
-  f458_silver: { body: 0xb4bec9, rim: 0x2e3440, trim: 0x181c24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false },
-  f458_gold:   { body: 0xd8b252, rim: 0x3a3630, trim: 0x191d24, caliper: 0x252b34, glass: 0x1a2434, isPolice: false },
-  police_458:  { body: 0x1c212b, rim: 0xc8d0da, trim: 0x151920, caliper: 0x4288e6, glass: 0x141c28, isPolice: true  },
+  f458_red:    { body: 0xb82e38, rim: 0xc8d0da, trim: 0x1a1e26, caliper: 0xd8b24c, glass: 0x1e2838, isPolice: false, hasWing: false },
+  f458_white:  { body: 0xe6eaf0, rim: 0x353c48, trim: 0x191d24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false, hasWing: false },
+  f458_blue:   { body: 0x3466a8, rim: 0xd2dae4, trim: 0x181c24, caliper: 0xd8b24c, glass: 0x1a2434, isPolice: false, hasWing: true  },
+  f458_silver: { body: 0xb4bec9, rim: 0x2e3440, trim: 0x181c24, caliper: 0xc9444e, glass: 0x1a2434, isPolice: false, hasWing: false },
+  f458_gold:   { body: 0xd8b252, rim: 0x3a3630, trim: 0x191d24, caliper: 0x252b34, glass: 0x1a2434, isPolice: false, hasWing: false },
+  police_458:  { body: 0x1c212b, rim: 0xc8d0da, trim: 0x151920, caliper: 0x4288e6, glass: 0x141c28, isPolice: true,  hasWing: false },
 };
 
 function buildExoticGlbCar(tiltGroup, root, spec) {
@@ -2618,6 +2629,10 @@ function buildExoticGlbCar(tiltGroup, root, spec) {
     policeLightbar = { redLedMat, blueLedMat, redGlowMat, blueGlowMat };
   }
 
+  if (spec.hasWing) {
+    addCarbonGtWing(tiltGroup, { y: 1.06, z: -2.02, width: 1.72, accentColor: spec.body });
+  }
+
   return {
     tailMat,
     frontPivots,
@@ -2642,9 +2657,240 @@ function buildExoticGlbCar(tiltGroup, root, spec) {
   };
 }
 
+function addCarbonGtWing(parent, { y = 1.08, z = -1.96, width = 1.74, accentColor = 0xb82e38 } = {}) {
+  const wingGrp = new THREE.Group();
+  const carbonMat = new THREE.MeshStandardMaterial({
+    map: createCarbonFiberTexture(),
+    color: 0x2a303a,
+    roughness: 0.34,
+    metalness: 0.36,
+    envMapIntensity: 0.9,
+  });
+  const endplateMat = new THREE.MeshPhysicalMaterial({
+    color: accentColor,
+    roughness: 0.25,
+    metalness: 0.28,
+    clearcoat: 0.9,
+    envMapIntensity: 1.1,
+  });
+
+  // Sculpted airfoil main wing blade
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(width, 0.038, 0.26), carbonMat);
+  blade.position.set(0, y, z);
+  blade.rotation.x = 0.09;
+  wingGrp.add(blade);
+
+  // Twin swan-neck aluminum/carbon uprights
+  for (const side of [-1, 1]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.24, 0.14), carbonMat);
+    strut.position.set(side * (width * 0.27), y - 0.12, z + 0.04);
+    strut.rotation.x = -0.18;
+    wingGrp.add(strut);
+
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.115, 0.28), endplateMat);
+    endplate.position.set(side * (width * 0.5), y - 0.005, z);
+    wingGrp.add(endplate);
+  }
+  parent.add(wingGrp);
+}
+
+// ============================================================================
+// High-Poly Draco GLB Closed-Roof Hypercar Coupe (Khronos Concept GT — CC-BY-4.0)
+// Gives every rival & selectable Exotic a distinct, console-grade coupe silhouette!
+// ============================================================================
+const CONCEPT_GLB_SPECS = {
+  apex_silver:  { body: 0xc2ccd8, accent: 0x1d222c, rim: 0x2e3440, caliper: 0xc9424b, glass: 0x162030, hasWing: false },
+  apex_cobalt:  { body: 0x2a5c9e, accent: 0x181c24, rim: 0xd6dee8, caliper: 0xd8b24c, glass: 0x151e2c, hasWing: true  },
+  apex_gold:    { body: 0xc99c3c, accent: 0x1c1f26, rim: 0x2b303a, caliper: 0x20252e, glass: 0x16202e, hasWing: false },
+  apex_emerald: { body: 0x256b54, accent: 0x181e22, rim: 0xd0d8e0, caliper: 0xd8b24c, glass: 0x142028, hasWing: true  },
+  apex_crimson: { body: 0x9e2432, accent: 0x1b1e26, rim: 0xcfd6e0, caliper: 0xd8b24c, glass: 0x18202c, hasWing: false },
+};
+
+function buildConceptGlbCar(tiltGroup, root, spec) {
+  const carClone = conceptTemplate.clone(true);
+
+  // concept_gt.glb faces +Z natively via its root -90deg X node; uniform 0.94 scale matches 458 road footprint!
+  const modelWrap = new THREE.Group();
+  modelWrap.scale.setScalar(0.94);
+  modelWrap.position.y = 0.0;
+  modelWrap.add(carClone);
+  tiltGroup.add(modelWrap);
+
+  const bodyPaintMat = new THREE.MeshPhysicalMaterial({
+    color: spec.body,
+    metalness: 0.36,
+    roughness: 0.20,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.40,
+  });
+
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    color: spec.accent,
+    metalness: 0.30,
+    roughness: 0.34,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.05,
+  });
+
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: spec.rim,
+    metalness: 0.80,
+    roughness: 0.22,
+    envMapIntensity: 1.30,
+  });
+
+  const caliperMat = new THREE.MeshStandardMaterial({
+    color: spec.caliper,
+    metalness: 0.35,
+    roughness: 0.35,
+  });
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: spec.glass,
+    metalness: 0.22,
+    roughness: 0.06,
+    transparent: true,
+    opacity: 0.68,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.55,
+  });
+
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: 0xb02834,
+    emissive: new THREE.Color(0x981624),
+    emissiveIntensity: 0.75,
+    roughness: 0.20,
+    metalness: 0.15,
+  });
+
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f8ff,
+    emissive: new THREE.Color(0xeef5ff),
+    emissiveIntensity: 1.0,
+    roughness: 0.12,
+  });
+
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1e24,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+
+  carClone.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mName = (obj.material.name || '').toLowerCase();
+    const nName = (obj.name || '').toLowerCase();
+    if (mName.includes('paint 1')) {
+      obj.material = bodyPaintMat;
+    } else if (mName.includes('paint 2') || mName.includes('panel sides')) {
+      obj.material = accentMat;
+    } else if (mName === 'glass' || nName.includes('windshield') || nName.includes('window')) {
+      obj.material = glassMat;
+    } else if (mName.includes('brakelight') || nName.includes('taillight')) {
+      obj.material = tailMat;
+    } else if (mName.includes('headlight')) {
+      obj.material = headMat;
+    } else if (mName.includes('rim')) {
+      obj.material = rimMat;
+    } else if (mName === 'brake') {
+      obj.material = caliperMat;
+    } else if (mName.includes('tire')) {
+      obj.material = tireMat;
+    }
+  });
+
+  // Straighten & reparent the 4 GLB wheels cleanly into world-aligned modelWrap pivots (axle = X, steer = Y)!
+  modelWrap.updateMatrixWorld(true);
+  const frontPivots = [];
+  const wheelSpins = [];
+  for (const wName of ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR']) {
+    const wNode = carClone.getObjectByName(wName);
+    if (!wNode) continue;
+    const worldPos = new THREE.Vector3();
+    wNode.getWorldPosition(worldPos);
+    const localPos = modelWrap.worldToLocal(worldPos);
+
+    if (wNode.parent) wNode.parent.remove(wNode);
+    wNode.position.set(0, 0, 0);
+    wNode.rotation.set(0, 0, 0);
+
+    const isFront = wName === 'WheelFrontL' || wName === 'WheelFrontR';
+    if (isFront) {
+      const steerPivot = new THREE.Group();
+      steerPivot.position.copy(localPos);
+      steerPivot.add(wNode);
+      modelWrap.add(steerPivot);
+      frontPivots.push(steerPivot);
+    } else {
+      const rearPivot = new THREE.Group();
+      rearPivot.position.copy(localPos);
+      rearPivot.add(wNode);
+      modelWrap.add(rearPivot);
+    }
+    wheelSpins.push(wNode);
+  }
+
+  // Optional sculpted Carbon GT Rear Wing for race-spec Concept GT trims!
+  if (spec.hasWing) {
+    addCarbonGtWing(tiltGroup, { y: 0.99, z: -1.66, width: 1.72, accentColor: spec.body });
+  }
+
+  // Twin NFS Hot Pursuit blue-white Nitrous exhaust jets aligned to the Concept GT rear diffuser!
+  const boostFlames = [];
+  const nosOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x4ca6ff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const nosCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xeaf6ff,
+    transparent: true,
+    opacity: 0.90,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (const ex of [-0.36, 0.36]) {
+    const flameGroup = new THREE.Group();
+    flameGroup.position.set(ex, 0.34, -2.06);
+    flameGroup.visible = false;
+
+    const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.36, 8), nosOuterMat);
+    outerCone.rotation.x = -Math.PI / 2;
+    outerCone.position.z = -0.18;
+    flameGroup.add(outerCone);
+
+    const coreCone = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.22, 8), nosCoreMat);
+    coreCone.rotation.x = -Math.PI / 2;
+    coreCone.position.z = -0.11;
+    flameGroup.add(coreCone);
+
+    tiltGroup.add(flameGroup);
+    boostFlames.push(flameGroup);
+  }
+
+  return {
+    tailMat,
+    frontPivots,
+    wheelSpins,
+    spinDir: 1, // Concept GT faces +Z natively -> +X spin rolls forward!
+    boostFlames,
+    setBrakeLights(active) {
+      tailMat.color.setHex(active ? 0xf03848 : 0xa42430);
+      tailMat.emissive.setHex(active ? 0xf02438 : 0x7a121e);
+      tailMat.emissiveIntensity = active ? 2.0 : 0.65;
+    },
+    updateLightbar: null,
+  };
+}
+
 // ============================================================================
 // Public Factory: createInitialDCar(modelId, { isPlayer })
-// Supports High-Poly GLB Exotics (f458_*, police_458) + Initial D & MF Ghost!
+// Supports High-Poly GLB Exotics (f458_*, police_458, apex_*) + Initial D & MF Ghost!
 // ============================================================================
 export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const root = new THREE.Group();
@@ -2655,10 +2901,14 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
   const { setNightLights: setGroundNightLights } = addGroundLighting(root, modelId, isPlayer);
 
   const exoticSpec = EXOTIC_GLB_SPECS[modelId];
+  const conceptSpec = CONCEPT_GLB_SPECS[modelId];
   let parts;
   let isGlb = false;
 
-  if (exoticSpec && ferrariTemplate) {
+  if (conceptSpec && conceptTemplate) {
+    parts = buildConceptGlbCar(tiltGroup, root, conceptSpec);
+    isGlb = true;
+  } else if (exoticSpec && ferrariTemplate) {
     parts = buildExoticGlbCar(tiltGroup, root, exoticSpec);
     isGlb = true;
   } else {
@@ -2681,6 +2931,11 @@ export function createInitialDCar(modelId, { isPlayer = false } = {}) {
       case 'police_458':
         parts = buildGT86(tiltGroup, root);
         break;
+      case 'apex_silver':
+      case 'apex_cobalt':
+      case 'apex_gold':
+      case 'apex_emerald':
+      case 'apex_crimson':
       case 'r35':
         parts = buildR35(tiltGroup, root);
         break;
@@ -2855,6 +3110,78 @@ export function createTrafficCar(style = 'sedan', colorHex = 0x9aa4ae) {
       zRearTop: -1.00, zFrontTop: 0.24, yTop: 1.33, wTop: 0.635,
       bPillarZ: -0.24, mat: glassMat, offset: 0.02,
     });
+  } else if (style === 'suv') {
+    // Modern Japanese crossover SUV (higher beltline, wider stance, twin roof rails)
+    wheelbaseFront = 1.32;
+    wheelbaseRear = -1.30;
+    trackHalf = 0.80;
+    rearZ = -2.18;
+    frontZ = 2.18;
+
+    const lower = [
+      { z: -2.18, ring: makeBodyRing({ wBot: 0.84, yBot: 0.30, wMid: 0.92, yMid: 0.64, wTop: 0.88, yTop: 0.96, crown: 0.02 }) },
+      { z: -1.30, ring: makeBodyRing({ wBot: 0.90, yBot: 0.28, wMid: 0.96, yMid: 0.66, wTop: 0.92, yTop: 0.98, crown: 0.025 }) },
+      { z:  0.00, ring: makeBodyRing({ wBot: 0.90, yBot: 0.28, wMid: 0.96, yMid: 0.66, wTop: 0.92, yTop: 0.96, crown: 0.025 }) },
+      { z:  1.32, ring: makeBodyRing({ wBot: 0.89, yBot: 0.28, wMid: 0.95, yMid: 0.64, wTop: 0.90, yTop: 0.92, crown: 0.03 }) },
+      { z:  2.18, ring: makeBodyRing({ wBot: 0.78, yBot: 0.32, wMid: 0.85, yMid: 0.56, wTop: 0.80, yTop: 0.78, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(lower, paintMat));
+
+    const cabin = [
+      { z: -1.96, ring: makeBodyRing({ wBot: 0.87, yBot: 0.96, wMid: 0.82, yMid: 1.28, wTop: 0.73, yTop: 1.56, crown: 0.04 }) },
+      { z: -1.10, ring: makeBodyRing({ wBot: 0.89, yBot: 0.97, wMid: 0.83, yMid: 1.30, wTop: 0.74, yTop: 1.60, crown: 0.045 }) },
+      { z:  0.34, ring: makeBodyRing({ wBot: 0.89, yBot: 0.95, wMid: 0.82, yMid: 1.28, wTop: 0.73, yTop: 1.58, crown: 0.045 }) },
+      { z:  1.12, ring: makeBodyRing({ wBot: 0.87, yBot: 0.92, wMid: 0.84, yMid: 0.94, wTop: 0.80, yTop: 0.96, crown: 0.025 }) },
+    ];
+    body.add(buildLoftedShell(cabin, paintMat));
+
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 2.05), trimMat);
+      rail.position.set(side * 0.64, 1.63, -0.58);
+      body.add(rail);
+    }
+
+    addTaperedGlassQuad(body, { zBot: 1.04, yBot: 0.95, wBot: 0.72, crownBot: 0.024, zTop: 0.36, yTop: 1.55, wTop: 0.64, crownTop: 0.045, offset: 0.028, mat: glassMat });
+    addTaperedGlassQuad(body, { zBot: -1.94, yBot: 1.00, wBot: 0.70, crownBot: 0.024, zTop: -1.78, yTop: 1.52, wTop: 0.62, crownTop: 0.04, offset: 0.032, mat: glassMat });
+    addTaperedSideWindows(body, {
+      zRearBot: -1.76, zFrontBot: 0.86, yBot: 0.98, wBot: 0.885,
+      yMid: 1.28, wMid: 0.825,
+      zRearTop: -1.58, zFrontTop: 0.34, yTop: 1.52, wTop: 0.735,
+      bPillarZ: -0.28, mat: glassMat, offset: 0.02,
+    });
+  } else if (style === 'van') {
+    // Classic Japanese commercial highway delivery van (Toyota HiAce silhouette)
+    wheelbaseFront = 1.38;
+    wheelbaseRear = -1.36;
+    trackHalf = 0.78;
+    rearZ = -2.32;
+    frontZ = 2.24;
+
+    const lower = [
+      { z: -2.32, ring: makeBodyRing({ wBot: 0.84, yBot: 0.28, wMid: 0.88, yMid: 0.62, wTop: 0.87, yTop: 0.96, crown: 0.015 }) },
+      { z: -1.36, ring: makeBodyRing({ wBot: 0.86, yBot: 0.26, wMid: 0.90, yMid: 0.62, wTop: 0.89, yTop: 0.96, crown: 0.015 }) },
+      { z:  1.10, ring: makeBodyRing({ wBot: 0.86, yBot: 0.26, wMid: 0.90, yMid: 0.62, wTop: 0.89, yTop: 0.96, crown: 0.015 }) },
+      { z:  1.88, ring: makeBodyRing({ wBot: 0.84, yBot: 0.28, wMid: 0.88, yMid: 0.60, wTop: 0.86, yTop: 0.90, crown: 0.02 }) },
+      { z:  2.24, ring: makeBodyRing({ wBot: 0.78, yBot: 0.30, wMid: 0.82, yMid: 0.56, wTop: 0.80, yTop: 0.82, crown: 0.015 }) },
+    ];
+    body.add(buildLoftedShell(lower, paintMat));
+
+    const cabin = [
+      { z: -2.28, ring: makeBodyRing({ wBot: 0.86, yBot: 0.95, wMid: 0.84, yMid: 1.40, wTop: 0.78, yTop: 1.82, crown: 0.03 }) },
+      { z: -0.90, ring: makeBodyRing({ wBot: 0.87, yBot: 0.95, wMid: 0.85, yMid: 1.42, wTop: 0.79, yTop: 1.84, crown: 0.035 }) },
+      { z:  1.30, ring: makeBodyRing({ wBot: 0.87, yBot: 0.95, wMid: 0.84, yMid: 1.40, wTop: 0.78, yTop: 1.82, crown: 0.035 }) },
+      { z:  1.96, ring: makeBodyRing({ wBot: 0.84, yBot: 0.88, wMid: 0.82, yMid: 0.92, wTop: 0.79, yTop: 0.96, crown: 0.02 }) },
+    ];
+    body.add(buildLoftedShell(cabin, paintMat));
+
+    addTaperedGlassQuad(body, { zBot: 1.92, yBot: 0.94, wBot: 0.72, crownBot: 0.02, zTop: 1.34, yTop: 1.76, wTop: 0.68, crownTop: 0.035, offset: 0.028, mat: glassMat });
+    addTaperedGlassQuad(body, { zBot: -2.26, yBot: 1.04, wBot: 0.70, crownBot: 0.02, zTop: -2.18, yTop: 1.72, wTop: 0.66, crownTop: 0.03, offset: 0.034, mat: glassMat });
+    addTaperedSideWindows(body, {
+      zRearBot: -1.96, zFrontBot: 1.66, yBot: 1.00, wBot: 0.865,
+      yMid: 1.38, wMid: 0.845,
+      zRearTop: -1.92, zFrontTop: 1.28, yTop: 1.70, wTop: 0.79,
+      bPillarZ: 0.45, mat: glassMat, offset: 0.02,
+    });
   } else {
     // Classic Japanese 4-door street commuter sedan (Toyota Corolla / Crown)
     wheelbaseFront = 1.28;
@@ -2901,7 +3228,7 @@ export function createTrafficCar(style = 'sedan', colorHex = 0x9aa4ae) {
     body.add(hl);
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.13, 0.05), tailMat);
-    tl.position.set(side * 0.50, 0.68, rearZ + 0.01);
+    tl.position.set(side * 0.50, style === 'van' ? 0.78 : 0.68, rearZ + 0.01);
     body.add(tl);
   }
 
@@ -2916,7 +3243,7 @@ export function createTrafficCar(style = 'sedan', colorHex = 0x9aa4ae) {
   });
 
   // Simple lightweight tucked commuter wheels (4 wheels that stay completely inside arches!)
-  const wRad = 0.32;
+  const wRad = style === 'suv' ? 0.35 : 0.32;
   const wWid = 0.21;
   const tireGeo = new THREE.CylinderGeometry(wRad, wRad, wWid, 18);
   tireGeo.rotateZ(Math.PI / 2);
@@ -2950,8 +3277,8 @@ export function createTrafficCar(style = 'sedan', colorHex = 0x9aa4ae) {
   return {
     root,
     wheelSpins,
-    halfL: style === 'kei' ? 1.80 : style === 'hatch' ? 1.92 : 2.15,
-    halfW: style === 'kei' ? 0.82 : style === 'hatch' ? 0.88 : 0.92,
+    halfL: style === 'kei' ? 1.80 : style === 'hatch' ? 1.92 : style === 'van' ? 2.30 : style === 'suv' ? 2.20 : 2.15,
+    halfW: style === 'kei' ? 0.82 : style === 'hatch' ? 0.88 : style === 'suv' ? 0.96 : 0.92,
     setNightLights(mode) {
       const isDay = mode === 'day';
       const isSunset = mode === 'sunset';

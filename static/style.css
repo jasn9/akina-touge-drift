@@ -867,6 +867,310 @@ kbd {
 }
 
 /* ============================================================================
+   Cinematic Finish-Line Banner & Dedicated Post-Race Results Dashboard
+   ============================================================================ */
+.finish-banner {
+  position: fixed;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  padding: 16px 34px;
+  border-radius: 20px;
+  background: rgba(24, 29, 37, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 46px rgba(10, 14, 20, 0.34);
+  text-align: center;
+  pointer-events: none;
+  animation: finishBannerPop 380ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.finish-banner.hidden {
+  display: none;
+}
+
+@keyframes finishBannerPop {
+  from { opacity: 0; transform: translate(-50%, -14px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+.finish-banner-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: #d8b272;
+  margin-bottom: 4px;
+}
+
+.finish-banner-pos {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  line-height: 1.05;
+}
+
+.finish-banner-sub {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.finish-dashboard {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(16, 20, 27, 0.48);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.finish-dashboard.hidden {
+  display: none;
+}
+
+@keyframes dashPop {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dashboard-card {
+  width: min(600px, 95vw);
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: 22px 24px;
+  border-radius: 22px;
+  background: rgba(24, 29, 37, 0.90);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 24px 64px rgba(10, 14, 20, 0.48);
+  animation: dashPop 340ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.dash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.dash-title {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--text);
+  line-height: 1.1;
+  margin: 3px 0 2px;
+}
+
+.dash-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.dash-rank-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  background: rgba(216, 178, 114, 0.18);
+  color: #e6c98e;
+  font-size: 20px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dash-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dash-stat {
+  padding: 10px 8px;
+  border-radius: 13px;
+  background: rgba(226, 234, 242, 0.06);
+  text-align: center;
+}
+
+.dash-stat .label {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.dash-stat strong {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.dash-stat strong small {
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.dash-columns {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dash-section {
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(226, 234, 242, 0.05);
+}
+
+.dash-standings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #c5ced8;
+}
+
+.dash-standing-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2.5px 6px;
+  border-radius: 7px;
+}
+
+.dash-standing-row.is-player {
+  background: rgba(226, 234, 242, 0.13);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.dash-prompt {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.dash-actions {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 10px;
+}
+
+.secondary-btn {
+  width: 100%;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 13px;
+  background: rgba(226, 234, 242, 0.11);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 140ms ease, transform 80ms ease;
+}
+
+.secondary-btn:hover {
+  background: rgba(226, 234, 242, 0.19);
+}
+
+.secondary-btn:active {
+  transform: scale(0.99);
+}
+
+/* Mobile landscape: keep 4-col stats & 2-col tables super compact so buttons ALWAYS fit without scrolling! */
+@media (max-height: 500px) {
+  .finish-dashboard {
+    padding: 8px 14px;
+  }
+  .dashboard-card {
+    width: min(680px, 96vw);
+    padding: 12px 16px;
+    border-radius: 18px;
+  }
+  .dash-header {
+    margin-bottom: 8px;
+  }
+  .dash-title {
+    font-size: 20px;
+    margin: 2px 0 1px;
+  }
+  .dash-sub {
+    font-size: 11px;
+  }
+  .dash-rank-badge {
+    width: 38px;
+    height: 38px;
+    font-size: 15px;
+    border-radius: 11px;
+  }
+  .dash-stats-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .dash-stat {
+    padding: 6px 6px;
+    border-radius: 10px;
+  }
+  .dash-stat strong {
+    font-size: 13.5px;
+  }
+  .dash-columns {
+    grid-template-columns: 1.15fr 1fr;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .dash-section {
+    padding: 7px 10px;
+    max-height: 112px;
+    overflow-y: auto;
+  }
+  .dash-standings,
+  .dash-section .lb-list {
+    font-size: 10.5px;
+    gap: 2px;
+  }
+  .dash-prompt {
+    font-size: 10.5px;
+    margin-bottom: 6px;
+  }
+  .dash-actions .start-btn,
+  .dash-actions .secondary-btn {
+    padding: 9px 12px;
+    font-size: 12px;
+  }
+  .finish-banner-pos {
+    font-size: 26px;
+  }
+}
+
+/* Mobile portrait: stack columns cleanly */
+@media (max-width: 560px) {
+  .dash-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .dash-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
    Mobile Multi-Touch Controls & Soft Responsive Layout
    ============================================================================ */
 .mobile-actions,

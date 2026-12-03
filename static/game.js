@@ -51,6 +51,21 @@ const SUM_POS = document.getElementById('sum-pos');
 const SUM_TIME = document.getElementById('sum-time');
 const SUM_DRIFT = document.getElementById('sum-drift');
 const OVERLAY_BADGE = document.getElementById('overlay-badge');
+const FINISH_BANNER = document.getElementById('finish-banner');
+const FINISH_BANNER_POS = document.getElementById('finish-banner-pos');
+const FINISH_BANNER_SUB = document.getElementById('finish-banner-sub');
+const FINISH_DASHBOARD = document.getElementById('finish-dashboard');
+const DASH_POS_TITLE = document.getElementById('dash-pos-title');
+const DASH_CAR_SUBTITLE = document.getElementById('dash-car-subtitle');
+const DASH_RANK_BADGE = document.getElementById('dash-rank-badge');
+const DASH_TIME = document.getElementById('dash-time');
+const DASH_SCORE = document.getElementById('dash-score');
+const DASH_TOP_SPEED = document.getElementById('dash-top-speed');
+const DASH_NEAR_MISSES = document.getElementById('dash-near-misses');
+const DASH_STANDINGS = document.getElementById('dash-standings');
+const DASH_LEADERBOARD = document.getElementById('dash-leaderboard');
+const BTN_DASH_REPLAY = document.getElementById('btn-dash-replay');
+const BTN_DASH_MENU = document.getElementById('btn-dash-menu');
 const CAR_BUTTONS = Array.from(document.querySelectorAll('#car-selector .car-btn'));
 const BTN_THEME_DAY = document.getElementById('btn-theme-day');
 const BTN_THEME_SUNSET = document.getElementById('btn-theme-sunset');
@@ -69,21 +84,26 @@ const TIRE_ELS = {
 const BTN_CAM = document.getElementById('btn-cam');
 const CAMERA_LABELS = ['CHASE', 'SIM', 'HOOD', 'WIDE'];
 
-// Unified Hot Pursuit Exotics (Real High-Poly Draco GLB) + Initial D × MF Ghost Roster
+// Unified Hot Pursuit Exotics (2 Distinct Real High-Poly Draco GLBs!) + Initial D × MF Ghost Roster
 const CAR_ROSTER = {
-  f458_red:    { id: 'f458_red',    label: '458 Italia GT',    driver: 'Seacrest',   series: 'exotic',   color: '#b82e38', hoodHex: 0xb82e38, stripeHex: 0xd8b272, speedMult: 1.07, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Italia GT',             skill: 1.03, driftStyle: 0.65 },
-  f458_white:  { id: 'f458_white',  label: '458 Speciale',     driver: 'Veloce',     series: 'exotic',   color: '#e6eaf0', hoodHex: 0xe6eaf0, stripeHex: 0xc96d74, speedMult: 1.08, agilityMult: 1.06, gripMult: 1.05, rivalName: '458 Speciale',              skill: 1.04, driftStyle: 0.68 },
-  f458_blue:   { id: 'f458_blue',   label: '458 Alpine GT3',   driver: 'Corsa',      series: 'exotic',   color: '#3466a8', hoodHex: 0x3466a8, stripeHex: 0xe6eaf0, speedMult: 1.06, agilityMult: 1.07, gripMult: 1.07, rivalName: '458 Alpine GT3',            skill: 1.02, driftStyle: 0.62 },
-  f458_silver: { id: 'f458_silver', label: '458 Carbon Silver',driver: 'Apex',       series: 'exotic',   color: '#b4bec9', hoodHex: 0xb4bec9, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Carbon Silver',         skill: 1.01, driftStyle: 0.58 },
-  police_458:  { id: 'police_458',  label: 'SCPD Interceptor', driver: 'Officer 01', series: 'exotic',   color: '#3888f0', hoodHex: 0x1c212b, stripeHex: 0x3888f0, speedMult: 1.08, agilityMult: 1.05, gripMult: 1.08, rivalName: 'SCPD 458 Interceptor',      skill: 1.05, driftStyle: 0.45, isPolice: true },
-  ae86:        { id: 'ae86',        label: 'AE86 Trueno',      driver: 'Takumi',     series: 'initiald', color: '#e4e8ee', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.01, agilityMult: 1.06, gripMult: 1.04, rivalName: 'Takumi (AE86 Trueno)',      skill: 1.00, driftStyle: 0.85 },
-  gt86:        { id: 'gt86',        label: '#86 GT86',         driver: 'Kanata',     series: 'mfg',      color: '#b3343e', hoodHex: 0xb3343e, stripeHex: 0xd8b272, speedMult: 1.02, agilityMult: 1.07, gripMult: 1.06, rivalName: 'Kanata (#86 GT86)',         skill: 1.01, driftStyle: 0.72 },
-  fd3s:        { id: 'fd3s',        label: 'RX-7 FD3S',        driver: 'Keisuke',    series: 'initiald', color: '#deb94f', hoodHex: 0xdeb94f, stripeHex: 0x262c36, speedMult: 1.04, agilityMult: 1.04, gripMult: 1.01, rivalName: 'Keisuke (RX-7 FD)',         skill: 1.00, driftStyle: 0.86 },
-  r35:         { id: 'r35',         label: '#9 GT-R NISMO',    driver: 'Shun Aiba',  series: 'mfg',      color: '#d8dde6', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.00, gripMult: 1.05, rivalName: '#9 Shun Aiba (GT-R NISMO)', skill: 1.01, driftStyle: 0.30 },
-  fc3s:        { id: 'fc3s',        label: 'RX-7 FC3S',        driver: 'Ryosuke',    series: 'initiald', color: '#d2dae4', hoodHex: 0xe4e8ef, stripeHex: 0xc96d74, speedMult: 1.03, agilityMult: 1.03, gripMult: 1.02, rivalName: 'Ryosuke (RX-7 FC)',         skill: 1.02, driftStyle: 0.72 },
-  a110:        { id: 'a110',        label: '#4 Alpine A110',   driver: 'Sawatari',   series: 'mfg',      color: '#4278b8', hoodHex: 0x4278b8, stripeHex: 0xe4e8ee, speedMult: 1.03, agilityMult: 1.07, gripMult: 1.04, rivalName: '#4 Sawatari (Alpine A110)', skill: 1.01, driftStyle: 0.78 },
-  r32:         { id: 'r32',         label: 'GT-R R32',         driver: 'Nakazato',   series: 'initiald', color: '#49576d', hoodHex: 0x354052, stripeHex: 0xd8b272, speedMult: 1.04, agilityMult: 0.99, gripMult: 1.07, rivalName: 'Nakazato (GT-R R32)',       skill: 0.98, driftStyle: 0.25 },
-  cayman:      { id: 'cayman',      label: '#12 718 Cayman',   driver: 'Beckenbauer',series: 'mfg',      color: '#b8c2ce', hoodHex: 0xb8c2ce, stripeHex: 0xd8b272, speedMult: 1.05, agilityMult: 1.04, gripMult: 1.05, rivalName: '#12 Beckenbauer (Cayman)',  skill: 1.03, driftStyle: 0.56 },
+  f458_red:     { id: 'f458_red',     label: '458 Italia GT',     driver: 'Seacrest',   series: 'exotic',   color: '#b82e38', hoodHex: 0xb82e38, stripeHex: 0xd8b272, speedMult: 1.07, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Italia GT',             skill: 1.03, driftStyle: 0.65 },
+  apex_silver:  { id: 'apex_silver',  label: 'Apex V10 Coupe',    driver: 'Valkyrie',   series: 'exotic',   color: '#c2ccd8', hoodHex: 0xc2ccd8, stripeHex: 0xc96d74, speedMult: 1.08, agilityMult: 1.06, gripMult: 1.07, rivalName: 'Apex V10 Coupe',            skill: 1.04, driftStyle: 0.56 },
+  apex_cobalt:  { id: 'apex_cobalt',  label: 'Apex GT-R Aero',    driver: 'Horizon',    series: 'exotic',   color: '#2a5c9e', hoodHex: 0x2a5c9e, stripeHex: 0xd8b272, speedMult: 1.08, agilityMult: 1.07, gripMult: 1.08, rivalName: 'Apex GT-R Aero',            skill: 1.05, driftStyle: 0.60 },
+  apex_gold:    { id: 'apex_gold',    label: 'Apex Solar GT',     driver: 'Solstice',   series: 'exotic',   color: '#c99c3c', hoodHex: 0xc99c3c, stripeHex: 0x1c212b, speedMult: 1.07, agilityMult: 1.06, gripMult: 1.06, rivalName: 'Apex Solar GT',             skill: 1.02, driftStyle: 0.64 },
+  apex_emerald: { id: 'apex_emerald', label: 'Apex Emerald GT3',  driver: 'Verde',      series: 'exotic',   color: '#256b54', hoodHex: 0x256b54, stripeHex: 0xd8b272, speedMult: 1.07, agilityMult: 1.06, gripMult: 1.07, rivalName: 'Apex Emerald GT3',          skill: 1.03, driftStyle: 0.58 },
+  apex_crimson: { id: 'apex_crimson', label: 'Apex Crimson GT',   driver: 'Monza',      series: 'exotic',   color: '#9e2432', hoodHex: 0x9e2432, stripeHex: 0xe6eaf0, speedMult: 1.07, agilityMult: 1.05, gripMult: 1.06, rivalName: 'Apex Crimson GT',           skill: 1.01, driftStyle: 0.62 },
+  f458_white:   { id: 'f458_white',   label: '458 Speciale',      driver: 'Veloce',     series: 'exotic',   color: '#e6eaf0', hoodHex: 0xe6eaf0, stripeHex: 0xc96d74, speedMult: 1.08, agilityMult: 1.06, gripMult: 1.05, rivalName: '458 Speciale',              skill: 1.04, driftStyle: 0.68 },
+  f458_blue:    { id: 'f458_blue',    label: '458 Alpine GT3',    driver: 'Corsa',      series: 'exotic',   color: '#3466a8', hoodHex: 0x3466a8, stripeHex: 0xe6eaf0, speedMult: 1.06, agilityMult: 1.07, gripMult: 1.07, rivalName: '458 Alpine GT3',            skill: 1.02, driftStyle: 0.62 },
+  f458_silver:  { id: 'f458_silver',  label: '458 Carbon Silver', driver: 'Apex',       series: 'exotic',   color: '#b4bec9', hoodHex: 0xb4bec9, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.05, gripMult: 1.06, rivalName: '458 Carbon Silver',         skill: 1.01, driftStyle: 0.58 },
+  police_458:   { id: 'police_458',   label: 'SCPD Interceptor',  driver: 'Officer 01', series: 'exotic',   color: '#3888f0', hoodHex: 0x1c212b, stripeHex: 0x3888f0, speedMult: 1.08, agilityMult: 1.05, gripMult: 1.08, rivalName: 'SCPD 458 Interceptor',      skill: 1.05, driftStyle: 0.45, isPolice: true },
+  ae86:         { id: 'ae86',         label: 'AE86 Trueno',       driver: 'Takumi',     series: 'initiald', color: '#e4e8ee', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.01, agilityMult: 1.06, gripMult: 1.04, rivalName: 'Takumi (AE86 Trueno)',      skill: 1.00, driftStyle: 0.85 },
+  gt86:         { id: 'gt86',         label: '#86 GT86',          driver: 'Kanata',     series: 'mfg',      color: '#b3343e', hoodHex: 0xb3343e, stripeHex: 0xd8b272, speedMult: 1.02, agilityMult: 1.07, gripMult: 1.06, rivalName: 'Kanata (#86 GT86)',         skill: 1.01, driftStyle: 0.72 },
+  fd3s:         { id: 'fd3s',         label: 'RX-7 FD3S',         driver: 'Keisuke',    series: 'initiald', color: '#deb94f', hoodHex: 0xdeb94f, stripeHex: 0x262c36, speedMult: 1.04, agilityMult: 1.04, gripMult: 1.01, rivalName: 'Keisuke (RX-7 FD)',         skill: 1.00, driftStyle: 0.86 },
+  r35:          { id: 'r35',          label: '#9 GT-R NISMO',     driver: 'Shun Aiba',  series: 'mfg',      color: '#d8dde6', hoodHex: 0xe4e8ee, stripeHex: 0xc96d74, speedMult: 1.06, agilityMult: 1.00, gripMult: 1.05, rivalName: '#9 Shun Aiba (GT-R NISMO)', skill: 1.01, driftStyle: 0.30 },
+  fc3s:         { id: 'fc3s',         label: 'RX-7 FC3S',         driver: 'Ryosuke',    series: 'initiald', color: '#d2dae4', hoodHex: 0xe4e8ef, stripeHex: 0xc96d74, speedMult: 1.03, agilityMult: 1.03, gripMult: 1.02, rivalName: 'Ryosuke (RX-7 FC)',         skill: 1.02, driftStyle: 0.72 },
+  a110:         { id: 'a110',         label: '#4 Alpine A110',    driver: 'Sawatari',   series: 'mfg',      color: '#4278b8', hoodHex: 0x4278b8, stripeHex: 0xe4e8ee, speedMult: 1.03, agilityMult: 1.07, gripMult: 1.04, rivalName: '#4 Sawatari (Alpine A110)', skill: 1.01, driftStyle: 0.78 },
+  r32:          { id: 'r32',          label: 'GT-R R32',          driver: 'Nakazato',   series: 'initiald', color: '#49576d', hoodHex: 0x354052, stripeHex: 0xd8b272, speedMult: 1.04, agilityMult: 0.99, gripMult: 1.07, rivalName: 'Nakazato (GT-R R32)',       skill: 0.98, driftStyle: 0.25 },
+  cayman:       { id: 'cayman',       label: '#12 718 Cayman',    driver: 'Beckenbauer',series: 'mfg',      color: '#b8c2ce', hoodHex: 0xb8c2ce, stripeHex: 0xd8b272, speedMult: 1.05, agilityMult: 1.04, gripMult: 1.05, rivalName: '#12 Beckenbauer (Cayman)',  skill: 1.03, driftStyle: 0.56 },
 };
 const DEFAULT_DRIVER_NAMES = new Set(Object.values(CAR_ROSTER).map((c) => c.driver));
 
@@ -113,6 +133,10 @@ let cockpitPrevSpeed = 0;
 let actionPillTimer = 0;
 let actionPillLabel = '';
 let actionPillSub = '';
+let playerMaxKmh = 0;
+let playerNearMisses = 0;
+let finishCinematicTimer = 0;
+let finishData = null;
 
 const audio = new TougeAudio();
 
@@ -2608,6 +2632,11 @@ class Racer {
       f458_silver: { halfL: 2.26, halfW: 1.00 },
       f458_gold: { halfL: 2.26, halfW: 1.00 },
       police_458: { halfL: 2.26, halfW: 1.00 },
+      apex_silver: { halfL: 2.24, halfW: 1.02 },
+      apex_cobalt: { halfL: 2.24, halfW: 1.02 },
+      apex_gold: { halfL: 2.24, halfW: 1.02 },
+      apex_emerald: { halfL: 2.24, halfW: 1.02 },
+      apex_crimson: { halfL: 2.24, halfW: 1.02 },
       ae86: { halfL: 2.20, halfW: 0.98 },
       fd3s: { halfL: 2.24, halfW: 1.02 },
       fc3s: { halfL: 2.24, halfW: 1.00 },
@@ -2620,7 +2649,7 @@ class Racer {
     this.halfL = footprint.halfL * CAR_SCALE;
     this.halfW = footprint.halfW * CAR_SCALE;
 
-    // Precompute curvature-limited + gravity-aware braking speed profile for AI rivals
+    // Precompute curvature-limited + gravity-aware braking speed profile (for AI rivals & smooth player post-finish autopilot)
     this.speedProfile = null;
     this.rebuildSpeedProfile();
 
@@ -2628,17 +2657,14 @@ class Racer {
   }
 
   rebuildSpeedProfile() {
-    if (!this.isPlayer) {
-      const spec = CAR_ROSTER[this.id] || { speedMult: 1.0 };
-      this.speedProfile = this.track.buildSpeedProfile(
-        58 * this.skill * spec.speedMult,
-        52 * this.skill,
-        38,
-        1.78 * this.skill
-      );
-    } else {
-      this.speedProfile = null;
-    }
+    const spec = CAR_ROSTER[this.id] || { speedMult: 1.0 };
+    const s = this.isPlayer ? 0.96 : this.skill;
+    this.speedProfile = this.track.buildSpeedProfile(
+      58 * s * spec.speedMult,
+      52 * s,
+      38,
+      1.78 * s
+    );
   }
 
   reset(startIndex, laneOffset = this.laneOffset) {
@@ -2866,9 +2892,10 @@ class Racer {
   }
 
   update(dt, inputCtrl, effects, raceElapsed, playerProgress, allRacers, allTraffic = []) {
-    const ctrl = this.isPlayer
-      ? inputCtrl
-      : this.computeAIControls(dt, playerProgress, allRacers, raceElapsed, allTraffic);
+    const useAutopilot = !this.isPlayer || this.finished;
+    const ctrl = useAutopilot
+      ? this.computeAIControls(dt, playerProgress, allRacers, raceElapsed, allTraffic)
+      : inputCtrl;
     this.ctrl = ctrl;
 
     // Sample current mountain slope for exact gravitational force projection!
@@ -3217,9 +3244,17 @@ class TrafficCar {
     this.style = style;
     this.track = track;
     this.direction = direction; // +1 same direction as race (right lane), -1 oncoming (left lane)
+    this.baseLaneOffset = laneOffset;
     this.laneOffset = laneOffset;
+    this.baseCruiseSpeed = cruiseSpeed;
     this.cruiseSpeed = cruiseSpeed;
     this.startIndex = startIndex;
+
+    // Organic per-car human driving rhythm (subtle lane position variation & occasional speed shifts)
+    this.wanderPhase = Math.random() * Math.PI * 2;
+    this.wanderFreq = 0.25 + Math.random() * 0.45;
+    this.wanderAmp = 0.22 + Math.random() * 0.36;
+    this.rerandomizeCooldown = 4 + Math.random() * 8;
 
     const CAR_SCALE = 1.24;
     this.visual = createTrafficCar(style, colorHex);
@@ -3263,7 +3298,8 @@ class TrafficCar {
 
     const rx = -tz;
     const rz = tx;
-    const lat = clamp(this.laneOffset + this.bumpLat, -(this.track.halfWidth - 1.65), this.track.halfWidth - 1.65);
+    const naturalWander = Math.sin(this.wanderPhase) * this.wanderAmp;
+    const lat = clamp(this.laneOffset + naturalWander + this.bumpLat, -(this.track.halfWidth - 1.75), this.track.halfWidth - 1.75);
 
     this.x = px + rx * lat;
     this.y = py;
@@ -3294,7 +3330,9 @@ class TrafficCar {
     }
   }
 
-  update(dt, allTraffic) {
+  update(dt, allTraffic, playerTrackIdx = -1) {
+    this.wanderPhase += dt * this.wanderFreq;
+
     // Recover smoothly from any bump back to normal lane & cruising speed
     if (this.bumpTimer > 0) {
       this.bumpTimer = Math.max(0, this.bumpTimer - dt);
@@ -3304,15 +3342,35 @@ class TrafficCar {
     }
     this.bumpLat *= Math.exp(-2.4 * dt);
 
+    // Dynamic out-of-sight re-randomization on the far side of the mountain loop so Lap 2 never repeats Lap 1!
+    if (playerTrackIdx >= 0) {
+      this.rerandomizeCooldown -= dt;
+      if (this.rerandomizeCooldown <= 0) {
+        const n = this.track.n;
+        const ringDist = Math.min(
+          Math.abs(this.trackIndex - playerTrackIdx),
+          n - Math.abs(this.trackIndex - playerTrackIdx)
+        );
+        if (ringDist > n * 0.34) {
+          this.rerandomizeCooldown = 9 + Math.random() * 11;
+          this.cruiseSpeed = clamp(this.baseCruiseSpeed * (0.78 + Math.random() * 0.48), 10.5, 22.0);
+          const sign = this.direction >= 0 ? 1 : -1;
+          this.laneOffset = sign * (3.6 + Math.random() * 2.1);
+        } else {
+          this.rerandomizeCooldown = 2.0;
+        }
+      }
+    }
+
     let targetSpeed = this.bumpTimer > 0 ? this.cruiseSpeed * 0.45 : this.cruiseSpeed;
 
     // Gentle spacing behind slower traffic in the same lane & direction
     for (const other of allTraffic) {
       if (other === this || other.direction !== this.direction) continue;
-      if (Math.abs(other.laneOffset - this.laneOffset) > 2.2) continue;
+      if (Math.abs(other.laneOffset - this.laneOffset) > 2.4) continue;
       const dIdx = ((other.trackFloat - this.trackFloat) * this.direction + this.track.n) % this.track.n;
-      if (dIdx > 0.1 && dIdx < 4.5) {
-        targetSpeed = Math.min(targetSpeed, other.speed * 0.92);
+      if (dIdx > 0.1 && dIdx < 5.0) {
+        targetSpeed = Math.min(targetSpeed, other.speed * 0.90);
       }
     }
 
@@ -3422,20 +3480,20 @@ async function submitScore(driver, driftScore, timeSec, position) {
 }
 
 function renderLeaderboard(entries) {
-  if (!entries.length) {
-    LEADERBOARD_EL.innerHTML = '<div class="lb-row"><span>No runs saved yet — set the first Akina record!</span></div>';
-    return;
-  }
-  LEADERBOARD_EL.innerHTML = entries
-    .slice(0, 5)
-    .map(
-      (e, i) =>
-        `<div class="lb-row">
-          <span>#${i + 1} ${escapeHtml(e.driver)} (${ordinal(e.position)})</span>
-          <span class="mono">${e.driftScore.toLocaleString()} pts • ${formatTime(e.raceTime)}</span>
-        </div>`
-    )
-    .join('');
+  const html = !entries.length
+    ? '<div class="lb-row"><span>No runs saved yet — set the first Akina record!</span></div>'
+    : entries
+        .slice(0, 5)
+        .map(
+          (e, i) =>
+            `<div class="lb-row">
+              <span>#${i + 1} ${escapeHtml(e.driver)} (${ordinal(e.position)})</span>
+              <span class="mono">${e.driftScore.toLocaleString()} pts • ${formatTime(e.raceTime)}</span>
+            </div>`
+        )
+        .join('');
+  if (LEADERBOARD_EL) LEADERBOARD_EL.innerHTML = html;
+  if (DASH_LEADERBOARD) DASH_LEADERBOARD.innerHTML = html;
 }
 
 function escapeHtml(str) {
@@ -3494,7 +3552,7 @@ function setupInput() {
       resetPlayerToTrack();
     } else if (e.code === 'KeyM') {
       soundEnabled = !soundEnabled;
-    } else if (e.code === 'Enter' && raceState !== 'racing') {
+    } else if (e.code === 'Enter' && raceState === 'menu') {
       startRace();
     }
   });
@@ -3630,20 +3688,35 @@ function setupInput() {
     BTN_PURSUIT.addEventListener('click', () => {
       policeEnabled = !policeEnabled;
       BTN_PURSUIT.classList.toggle('active', policeEnabled);
-      BTN_PURSUIT.textContent = policeEnabled ? 'POLICE ON' : 'POLICE OFF';
-      if (track && scene && raceState !== 'racing') {
+      BTN_PURSUIT.textContent = policeEnabled ? 'ON' : 'OFF';
+      if (track && scene && raceState === 'menu') {
         spawnRacersForCar(selectedCarId);
         drawMinimap();
       }
     });
   }
+  if (BTN_DASH_REPLAY) {
+    BTN_DASH_REPLAY.addEventListener('click', startRace);
+  }
+  if (BTN_DASH_MENU) {
+    BTN_DASH_MENU.addEventListener('click', returnToMainMenu);
+  }
 
   START_BTN.addEventListener('click', startRace);
 }
 
-// Build an exciting 5-rival Hot Pursuit × Touge grid (Real GLB Exotics + SCPD Police Interceptor + JDM Legends)
+// Build an all high-poly 3D GLB 5-rival supercar grid (Concept GT Hypercars, GT-Wing racers, 458 Spiders & SCPD Police!)
 function getActiveRivalConfigs(playerCarId = selectedCarId) {
-  const priorityOrder = ['f458_white', 'f458_blue', 'f458_red', 'gt86', 'fd3s', 'f458_silver', 'ae86', 'r35'];
+  const priorityOrder = [
+    'apex_silver',
+    'apex_cobalt',
+    'f458_white',
+    'apex_gold',
+    'apex_emerald',
+    'f458_blue',
+    'f458_red',
+    'apex_crimson',
+  ];
   const picked = [];
   if (policeEnabled && playerCarId !== 'police_458') {
     picked.push('police_458');
@@ -3685,27 +3758,51 @@ function spawnTraffic() {
   }
   trafficCars = [];
 
-  // 10 realistic Japanese civilian street cars (5 right-lane forward, 5 left-lane oncoming)
-  // Soft everyday commuter tones spaced cleanly around the mountain pass away from the starting grid
-  const trafficSpecs = [
-    { style: 'sedan', colorHex: 0xa4adb6, startIndex: 22,  laneOffset:  4.4, direction:  1, cruiseSpeed: 15.5 },
-    { style: 'kei',   colorHex: 0xc2bcb0, startIndex: 48,  laneOffset: -4.4, direction: -1, cruiseSpeed: 13.5 },
-    { style: 'hatch', colorHex: 0x73828f, startIndex: 84,  laneOffset:  4.4, direction:  1, cruiseSpeed: 14.5 },
-    { style: 'sedan', colorHex: 0x7a887d, startIndex: 122, laneOffset: -4.4, direction: -1, cruiseSpeed: 15.0 },
-    { style: 'kei',   colorHex: 0xb5bcc4, startIndex: 162, laneOffset:  4.4, direction:  1, cruiseSpeed: 13.8 },
-    { style: 'hatch', colorHex: 0x8e8680, startIndex: 202, laneOffset: -4.4, direction: -1, cruiseSpeed: 14.2 },
-    { style: 'sedan', colorHex: 0x62707e, startIndex: 242, laneOffset:  4.4, direction:  1, cruiseSpeed: 16.0 },
-    { style: 'kei',   colorHex: 0x9aa49a, startIndex: 282, laneOffset: -4.4, direction: -1, cruiseSpeed: 13.2 },
-    { style: 'hatch', colorHex: 0xb6bec6, startIndex: 320, laneOffset:  4.4, direction:  1, cruiseSpeed: 14.8 },
-    { style: 'sedan', colorHex: 0x8a7d7a, startIndex: 356, laneOffset: -4.4, direction: -1, cruiseSpeed: 14.5 },
+  // Genuinely randomized open-road Japanese mountain traffic (5 vehicle types, 16 soft commuter colors,
+  // non-uniform organic spacing, independent random directions, varied speeds & natural lane offsets!)
+  const styles = ['sedan', 'sedan', 'hatch', 'hatch', 'kei', 'suv', 'suv', 'van'];
+  const commuterPalette = [
+    0xa4adb6, 0xc2bcb0, 0x73828f, 0x7a887d,
+    0xb5bcc4, 0x8e8680, 0x62707e, 0x9aa49a,
+    0xb6bec6, 0x8a7d7a, 0xd4d8dc, 0x4f5966,
+    0x6e7868, 0x9c8f7e, 0x5c6d7a, 0x8d6e70,
   ];
+  const speedRanges = {
+    sedan: [14.5, 20.5],
+    suv:   [13.5, 19.0],
+    hatch: [13.0, 18.5],
+    kei:   [11.2, 15.8],
+    van:   [10.8, 15.2],
+  };
 
-  for (const cfg of trafficSpecs) {
-    const tCar = new TrafficCar(cfg, scene, track);
+  const n = track.n;
+  const maxTraffic = 13 + Math.floor(Math.random() * 4); // 13..16 random vehicles per race
+  let cursor = 22 + Math.floor(Math.random() * 14);      // Clear of the starting grid
+
+  while (trafficCars.length < maxTraffic && cursor < n - 14) {
+    const style = styles[Math.floor(Math.random() * styles.length)];
+    const colorHex = commuterPalette[Math.floor(Math.random() * commuterPalette.length)];
+    const direction = Math.random() < 0.52 ? -1 : 1; // Independent random direction (never strict alternating!)
+    const laneOffset = direction * (3.75 + Math.random() * 1.95);
+    const [sMin, sMax] = speedRanges[style];
+    const cruiseSpeed = sMin + Math.random() * (sMax - sMin);
+
+    const tCar = new TrafficCar(
+      { style, colorHex, startIndex: cursor, laneOffset, direction, cruiseSpeed },
+      scene,
+      track
+    );
     if (tCar.visual && tCar.visual.setNightLights) {
       tCar.visual.setNightLights(skyTheme);
     }
     trafficCars.push(tCar);
+
+    // Non-uniform organic spacing: occasional close pair/cluster (12..18) or open stretch (24..44)!
+    const isCluster = Math.random() < 0.28;
+    const step = isCluster
+      ? 11 + Math.floor(Math.random() * 8)
+      : 21 + Math.floor(Math.random() * 23);
+    cursor += step;
   }
 }
 
@@ -3800,11 +3897,11 @@ function selectCar(carId) {
   if (OVERLAY_BADGE) {
     OVERLAY_BADGE.textContent = 'HOT PURSUIT × TOUGE • OPEN ROAD';
   }
-  if (OVERLAY_TITLE && raceState !== 'finished') {
+  if (OVERLAY_TITLE) {
     OVERLAY_TITLE.textContent = 'AKINA PURSUIT';
   }
-  if (OVERLAY_SUBTITLE && raceState !== 'finished') {
-    OVERLAY_SUBTITLE.innerHTML = `<strong>${spec.label}</strong> vs. exotic supercars, Touge legends &amp; SCPD pursuit across mountain highway traffic.`;
+  if (OVERLAY_SUBTITLE) {
+    OVERLAY_SUBTITLE.innerHTML = `<strong>${spec.label}</strong> vs. high-poly 3D supercar rivals through random street traffic &amp; SCPD pursuit.`;
   }
   if (MINIMAP_LABEL) {
     MINIMAP_LABEL.textContent = 'AKINA PURSUIT PASS';
@@ -3833,22 +3930,75 @@ function selectCar(carId) {
   }
 }
 
+function returnToMainMenu() {
+  raceState = 'menu';
+  finishCinematicTimer = 0;
+  finishData = null;
+  if (FINISH_BANNER) FINISH_BANNER.classList.add('hidden');
+  if (FINISH_DASHBOARD) FINISH_DASHBOARD.classList.add('hidden');
+  if (FINISH_SUMMARY) FINISH_SUMMARY.classList.add('hidden');
+  if (HUD) HUD.classList.add('hidden');
+  if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
+  if (audio.updateSiren) audio.updateSiren(0, false);
+
+  // Restore clean grid showcase for car selection
+  spawnRacersForCar(selectedCarId);
+  spawnTraffic();
+  selectCar(selectedCarId);
+  if (OVERLAY) OVERLAY.classList.remove('hidden');
+}
+
+function showFinishDashboard() {
+  raceState = 'finished';
+  if (FINISH_BANNER) FINISH_BANNER.classList.add('hidden');
+  if (HUD) HUD.classList.add('hidden');
+  if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
+
+  if (finishData) {
+    const posWord = ordinal(finishData.pos).toUpperCase();
+    if (DASH_POS_TITLE) DASH_POS_TITLE.textContent = `${posWord} PLACE`;
+    if (DASH_CAR_SUBTITLE) DASH_CAR_SUBTITLE.textContent = `${finishData.carLabel} • ${finishData.driver}`;
+    if (DASH_RANK_BADGE) DASH_RANK_BADGE.textContent = `P${finishData.pos}`;
+    if (DASH_TIME) DASH_TIME.textContent = formatTime(finishData.finishTime);
+    if (DASH_SCORE) DASH_SCORE.textContent = finishData.finalScore.toLocaleString();
+    if (DASH_TOP_SPEED) DASH_TOP_SPEED.innerHTML = `${finishData.topSpeed} <small>KM/H</small>`;
+    if (DASH_NEAR_MISSES) DASH_NEAR_MISSES.textContent = String(finishData.nearMisses);
+
+    if (DASH_STANDINGS && finishData.standings) {
+      DASH_STANDINGS.innerHTML = finishData.standings
+        .map((c, idx) => {
+          const dotColor = c.isPlayer ? '#e6ebf0' : c.color;
+          const rightVal = c.isPlayer
+            ? formatTime(finishData.finishTime)
+            : c.finished
+              ? formatTime(c.finishTime)
+              : `P${idx + 1}`;
+          return `<div class="dash-standing-row ${c.isPlayer ? 'is-player' : ''}">
+            <span><span class="standing-dot" style="background:${dotColor}"></span>${idx + 1}. ${escapeHtml(c.name)}</span>
+            <span class="mono">${rightVal}</span>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  if (FINISH_DASHBOARD) FINISH_DASHBOARD.classList.remove('hidden');
+}
+
 function startRace() {
   audio.init();
   effects.clearSkids();
   raceTime = 0;
   actionPillTimer = 0;
+  playerMaxKmh = 0;
+  playerNearMisses = 0;
+  finishCinematicTimer = 0;
+  finishData = null;
   raceState = 'racing';
 
-  // Ensure racers match the selected car & live driver name, and reset traffic cleanly
+  // Ensure racers match the selected car & live driver name, and spawn fresh randomized street traffic every race!
   spawnRacersForCar(selectedCarId);
-  if (trafficCars.length === 0) {
-    spawnTraffic();
-  } else {
-    for (const tCar of trafficCars) {
-      tCar.reset();
-    }
-  }
+  spawnTraffic();
 
   for (const car of racers) {
     car.rebuildSpeedProfile();
@@ -3871,6 +4021,8 @@ function startRace() {
   camPos.set(player.x - fx * 7.4, player.y + 2.85, player.z - fz * 7.4);
   camLook.set(player.x + fx * 15, player.y + 1.1, player.z + fz * 15);
 
+  if (FINISH_BANNER) FINISH_BANNER.classList.add('hidden');
+  if (FINISH_DASHBOARD) FINISH_DASHBOARD.classList.add('hidden');
   OVERLAY.classList.add('hidden');
   FINISH_SUMMARY.classList.add('hidden');
   HUD.classList.remove('hidden');
@@ -4352,17 +4504,40 @@ function updateCamera(dt) {
     player.visual.root.visible = !isCockpit;
   }
 
+  if (raceState === 'finishing') {
+    // Cinematic NFS-style finish-line sweep: glides smoothly from rear-3/4 to a heroic low side-front angle
+    // while watching the player's car blast past the finish line on autopilot!
+    const progress = clamp(1 - finishCinematicTimer / 3.0, 0, 1);
+    const sweepAngle = player.heading + Math.PI + progress * 1.35;
+    const dist = 7.8 + progress * 2.4;
+    const h = 2.35 - progress * 0.45;
+    const targetX = player.x + Math.sin(sweepAngle) * dist;
+    const targetY = player.y + h;
+    const targetZ = player.z + Math.cos(sweepAngle) * dist;
+    const smooth = 1 - Math.exp(-5.5 * dt);
+    camPos.x += (targetX - camPos.x) * smooth;
+    camPos.y += (targetY - camPos.y) * smooth;
+    camPos.z += (targetZ - camPos.z) * smooth;
+    camera.position.copy(camPos);
+    camera.lookAt(player.x, player.y + 0.85, player.z);
+    camera.fov += (54 - camera.fov) * (1 - Math.exp(-4 * dt));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
   if (raceState !== 'racing') {
-    // Showcase orbit closer to the AE86 and rivals on the Akina grid (offset right so left menu stays clear!)
+    // Showcase orbit closer to the player car (centered cleanly behind Results Dashboard, offset right for Main Menu!)
     const t = performance.now() * 0.00028;
-    const radius = 9.4;
-    const height = 2.9;
+    const radius = raceState === 'finished' ? 8.8 : 9.4;
+    const height = raceState === 'finished' ? 2.5 : 2.9;
     camera.position.set(
       player.x + Math.sin(t) * radius,
       player.y + height,
       player.z + Math.cos(t) * radius
     );
-    camera.lookAt(player.x - 1.3, player.y + 0.9, player.z + 2.4);
+    const lookOffX = raceState === 'finished' ? 0 : -1.3;
+    const lookOffZ = raceState === 'finished' ? 0 : 2.4;
+    camera.lookAt(player.x + lookOffX, player.y + 0.9, player.z + lookOffZ);
     return;
   }
 
@@ -4739,6 +4914,9 @@ function updateHUD() {
 
   // Speedometer, RPM & clean motorsport tachometer
   const { kmh, gear, rpmNorm } = computeGearRpm(player.speed);
+  if (raceState === 'racing' && kmh > playerMaxKmh) {
+    playerMaxKmh = kmh;
+  }
   HUD_SPEED.textContent = kmh;
   HUD_GEAR.textContent = gear;
   if (HUD_RPM) HUD_RPM.style.width = `${rpmNorm * 100}%`;
@@ -4826,22 +5004,39 @@ function updateHUD() {
 
   drawMinimap();
 
-  // Handle Race Finish
+  // Handle Race Finish -> Play 3.0s Finish-Line Crossing Cinematic BEFORE showing Results Dashboard!
   if (player.finished && raceState === 'racing') {
-    raceState = 'finished';
+    raceState = 'finishing';
+    finishCinematicTimer = 3.0;
     const spec = CAR_ROSTER[selectedCarId] || CAR_ROSTER.f458_red;
     const finalScore = Math.floor(player.totalDriftScore);
     const rawName = DRIVER_INPUT.value.trim() || spec.driver;
     const driverName = rawName.includes('[') ? rawName : `${rawName} [${spec.id.toUpperCase()}]`;
 
-    OVERLAY_TITLE.textContent = 'RACE COMPLETE';
-    OVERLAY_SUBTITLE.textContent = `Finished ${ordinal(pos)} driving ${spec.label} on Akina Pursuit Pass.`;
-    SUM_POS.textContent = ordinal(pos);
-    SUM_TIME.textContent = formatTime(player.finishTime);
-    SUM_DRIFT.textContent = finalScore.toLocaleString();
-    FINISH_SUMMARY.classList.remove('hidden');
-    START_BTN.textContent = 'RACE AGAIN';
-    OVERLAY.classList.remove('hidden');
+    finishData = {
+      pos,
+      finishTime: player.finishTime,
+      finalScore,
+      topSpeed: Math.max(playerMaxKmh, kmh),
+      nearMisses: playerNearMisses,
+      carLabel: spec.label,
+      driver: rawName,
+      standings: sorted.map((c) => ({
+        name: c.name,
+        color: c.color,
+        isPlayer: c.isPlayer,
+        finished: c.finished,
+        finishTime: c.finishTime,
+      })),
+    };
+
+    if (HUD) HUD.classList.add('hidden');
+    if (DRIFT_BANNER) DRIFT_BANNER.classList.add('hidden');
+    if (ACTION_PILL) ACTION_PILL.classList.add('hidden');
+    if (NOS_VIGNETTE) NOS_VIGNETTE.classList.remove('active');
+    if (FINISH_BANNER_POS) FINISH_BANNER_POS.textContent = `${ordinal(pos).toUpperCase()} PLACE`;
+    if (FINISH_BANNER_SUB) FINISH_BANNER_SUB.textContent = `${spec.label} • ${formatTime(player.finishTime)}`;
+    if (FINISH_BANNER) FINISH_BANNER.classList.remove('hidden');
 
     submitScore(driverName, finalScore, player.finishTime, pos);
   }
@@ -4868,6 +5063,7 @@ function updateHotPursuitMechanics(dt) {
       const dist = Math.hypot(tCar.x - player.x, tCar.z - player.z);
       if (dist > 2.3 && dist < 5.0) {
         tCar.nearMissCooldown = 2.6;
+        playerNearMisses += 1;
         player.nos = Math.min(100, player.nos + 14);
         player.totalDriftScore += 250;
         const relSpd = Math.hypot(player.vx - tCar.vx, player.vz - tCar.vz);
@@ -4924,6 +5120,7 @@ function animate(timestamp) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000 || 0.016);
   lastTimestamp = timestamp;
+  const pTrackIdx = player ? player.trackIndex : -1;
 
   if (raceState === 'racing') {
     raceTime += dt;
@@ -4936,7 +5133,7 @@ function animate(timestamp) {
     };
 
     for (const tCar of trafficCars) {
-      tCar.update(dt, trafficCars);
+      tCar.update(dt, trafficCars, pTrackIdx);
     }
     for (const car of racers) {
       car.update(dt, playerInput, effects, raceTime, player.totalProgress, racers, trafficCars);
@@ -4969,10 +5166,32 @@ function animate(timestamp) {
       envReverb,
       cameraMode === 1
     );
-  } else {
-    // Keep civilian street traffic cruising & SCPD lightbar softly pulsing in the showcase!
+  } else if (raceState === 'finishing') {
+    // Cinematic finish-line crossing: keep player on smooth autopilot blasting past the line & rivals streaking behind!
+    finishCinematicTimer -= dt;
+    const dummyInput = { throttle: 0, brake: 0, steer: 0, drift: false, nos: false };
     for (const tCar of trafficCars) {
-      tCar.update(dt, trafficCars);
+      tCar.update(dt, trafficCars, pTrackIdx);
+    }
+    for (const car of racers) {
+      car.update(dt, dummyInput, effects, raceTime, player.totalProgress, racers, trafficCars);
+    }
+    resolveCarCollisions();
+    effects.update(dt);
+
+    // Smooth engine coast-down rumble during finish-line celebration sweep
+    const { gear, rpmNorm } = computeGearRpm(player.speed);
+    const speedNorm = clamp(player.speed / 60, 0, 1.15);
+    if (audio.updateSiren) audio.updateSiren(0, false);
+    audio.update(rpmNorm * 0.78, gear, speedNorm, false, 0, false, true, soundEnabled, 0.14, false);
+
+    if (finishCinematicTimer <= 0) {
+      showFinishDashboard();
+    }
+  } else {
+    // Keep civilian street traffic cruising & SCPD lightbar softly pulsing behind Main Menu / Results Dashboard!
+    for (const tCar of trafficCars) {
+      tCar.update(dt, trafficCars, pTrackIdx);
     }
     const nowSec = performance.now() * 0.001;
     for (const car of racers) {
